@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benglish – type Bengali + English together</title>
+<style>
+  body{font:18px/1.6 system-ui,sans-serif;max-width:860px;margin:32px auto;padding:0 16px;color:#222}
+  h1{font-size:22px;margin:0 0 4px}
+  .hint{font-size:14px;color:#555;margin:0 0 14px}
+  kbd{background:#eee;border:1px solid #bbb;border-radius:4px;padding:1px 6px;font-size:13px}
+  textarea{width:100%;height:320px;font:22px/1.7 "Noto Sans Bengali",system-ui,sans-serif;padding:12px;border:2px solid #888;border-radius:8px;box-sizing:border-box}
+  textarea:focus{outline:none;border-color:#0a7}
+  .bar{display:flex;gap:10px;align-items:center;margin-top:10px}
+  button{font-size:15px;padding:7px 14px;border:1px solid #888;border-radius:6px;background:#fafafa;cursor:pointer}
+  #status{font-size:14px;color:#555;margin-left:auto}
+  #status.eng{color:#c50;font-weight:600}
+</style>
+</head>
+<body>
+<h1>Benglish: type Bengali + English together</h1>
+<p class="hint">
+  Type Bengali in English letters, press <kbd>Space</kbd>, the word turns Bengali.<br>
+  For an English word: <b>hold <kbd>Option</kbd> / <kbd>Alt</kbd></b> while typing it (or tap <kbd>Esc</kbd> after it). It stays English.
+</p>
+<textarea id="t" autofocus spellcheck="false" placeholder="amar kache onno (hold Option)option chilo na"></textarea>
+<div class="bar">
+  <button id="copy">Copy</button>
+  <button id="clear">Clear</button>
+  <span id="status">Bengali mode</span>
+</div>
+
+<script>
+const t = document.getElementById('t'), st = document.getElementById('status');
+const cache = new Map();
+let english = false;           // current word flagged English
+const pending = [];            // words waiting for their Bengali conversion
+
+const API = w => 'https://inputtools.google.com/request?text=' + encodeURIComponent(w) +
+  '&itc=bn-t-i0-und&num=1&cp=0&cs=1&ie=utf-8&oe=utf-8&app=demopage';
+
+async function toBengali(w) {
+  const k = w.toLowerCase();
+  if (cache.has(k)) return cache.get(k);
+  try {
+    const r = await (await fetch(API(k))).json();
+    const out = r[0] === 'SUCCESS' ? r[1][0][1][0] : w;
+    cache.set(k, out);
+    return out;
+  } catch (e) { return w; }
+}
+
+function flag(on) {
+  english = on;
+  st.textContent = on ? 'English word (kept as typed)' : 'Bengali mode';
+  st.className = on ? 'eng' : '';
+}
+
+// Letter produced by the physical key, ignoring Option's special characters on Mac
+function charFromEvent(e) {
+  let m;
+  if ((m = /^Key([A-Z])$/.exec(e.code))) return e.shiftKey ? m[1] : m[1].toLowerCase();
+  if ((m = /^Digit(\d)$/.exec(e.code))) return m[1];
+  const map = {Minus:'-', Period:'.', Comma:',', Quote:"'", Slash:'/', Semicolon:';'};
+  return map[e.code] || null;
+}
+
+function insert(s) {
+  if (!document.execCommand('insertText', false, s)) t.setRangeText(s, t.selectionStart, t.selectionEnd, 'end');
+}
+
+async function commitWord(pos = t.selectionStart) {
+  const m = /[A-Za-z]+$/.exec(t.value.slice(0, pos));
+  const wasEnglish = english;
+  flag(false);
+  if (!m || wasEnglish) return;
+  const item = { word: m[0], start: pos - m[0].length };
+  pending.push(item);                       // later words may resolve first; keep offsets in sync
+  const bn = await toBengali(item.word);
+  pending.splice(pending.indexOf(item), 1);
+  if (bn === item.word || t.value.slice(item.start, item.start + item.word.length) !== item.word) return;
+  const delta = bn.length - item.word.length, end = item.start + item.word.length;
+  const cur = t.selectionStart;
+  t.setRangeText(bn, item.start, end, 'preserve');
+  pending.forEach(p => { if (p.start >= end) p.start += delta; });
+  const c = cur >= end ? cur + delta : cur;
+  t.setSelectionRange(c, c);
+}
+
+t.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Escape') { e.preventDefault(); flag(true); return; }
+  if (e.altKey) {                         // hold Option/Alt => English letter
+    const ch = charFromEvent(e);
+    if (ch) { e.preventDefault(); flag(true); insert(ch); }
+    return;
+  }
+});
+// Commit after the delimiter is inserted (works for typing, IME and paste-free input)
+t.addEventListener('input', e => {
+  if ((e.inputType === 'insertText' && /^[ .,!?;:)"]$/.test(e.data || '')) || e.inputType === 'insertLineBreak')
+    commitWord(t.selectionStart - 1);
+});
+t.addEventListener('blur', () => commitWord());
+
+document.getElementById('copy').onclick = () => navigator.clipboard.writeText(t.value);
+document.getElementById('clear').onclick = () => { t.value = ''; flag(false); t.focus(); };
+</script>
+</body>
+</html>
