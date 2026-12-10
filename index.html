@@ -99,8 +99,8 @@
   <button id="clear">Clear</button>
 </footer>
 
-<script src="mix.js"></script>
-<script src="aifix.js"></script>
+<script src="mix.js?v=4"></script>
+<script src="aifix.js?v=4"></script>
 <script>
 const t = document.getElementById('t'), live = document.getElementById('live'), note = document.getElementById('note');
 const cache = new Map();
@@ -200,7 +200,8 @@ addEventListener('mouseup', () => { if (!getSelection().toString()) focusText();
 addEventListener('keydown', e => {
   if (!e.metaKey && !e.ctrlKey && e.key !== 'Tab') focusText();
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); if (!e.repeat) toggleMic(); return; }
-  if (listening && !e.metaKey && !e.ctrlKey && (e.key.length === 1 || ['Enter','Backspace','Delete','Escape'].includes(e.key))) stopMic();
+  if (listening && !e.metaKey && !e.ctrlKey && (e.key.length === 1 ||
+      ['Enter','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))) userEdit();
   if (e.key === 'Alt') { if (!e.repeat) altTap = !e.ctrlKey && !e.metaKey && !e.shiftKey; return; }
   altTap = false;
   if (e.key === 'Escape' && !en) { e.preventDefault(); keep = true; }
@@ -211,7 +212,7 @@ addEventListener('keyup', e => {
   if (altTap) toggle();
   altTap = false;
 });
-addEventListener('mousedown', e => { altTap = false; if (listening && e.target === t) stopMic(); });
+addEventListener('mousedown', e => { altTap = false; if (listening && e.target === t) userEdit(); });
 addEventListener('blur', () => altTap = false);
 
 t.addEventListener('input', e => {
@@ -234,19 +235,19 @@ document.getElementById('copy').onclick = async () => {
 };
 document.getElementById('clear').onclick = () => {
   if (t.value && !confirm('Clear all text?')) return;
-  stopMic();
+  if (listening) { dLen = 0; pendInt = null; segs = []; restartRec(); }   // keep listening, start fresh
   t.value = ''; keep = false; localStorage.removeItem(KEY); t.focus(); place();
 };
 
 // ---- dictation: Chrome's speech recognition, in the language of the current mode ----
 const hl = document.getElementById('hl'), micBtn = document.getElementById('mic');
-let rec = null, listening = false, dStart = 0, dLen = 0;
+let rec = null, listening = false, dStart = 0, dLen = 0, lastEvent = 0, backoff = 0, pendInt = null, intStart = 0;
 const LANG = () => mixed || !en ? 'bn-IN' : 'en-IN';
 let mixed = false;                          // mixed mic: always listens in Bengali, then puts English words back in English
 const mixBtn = document.getElementById('mixmic');
 // The word-by-word English/Bengali decider lives in mix.js; its word data (words.json) loads on first use
 const loadMap = () => window.Mix && Mix.ready() ? Promise.resolve() :
-  fetch('words.json').then(r => r.json()).then(m => Mix.load(m)).catch(() => flashNote('Word list did not load'));
+  fetch('words.json?v=4').then(r => r.json()).then(m => Mix.load(m)).catch(() => flashNote('Word list did not load'));
 const mixFix = text => mixed && window.Mix && Mix.ready() ? Mix.fix(text) : text;
 
 function showInterim() {                    // tint the words that may still change
@@ -263,14 +264,20 @@ function showInterim() {                    // tint the words that may still cha
 t.addEventListener('scroll', () => hl.scrollTop = t.scrollTop);
 
 function putText(finalText, interim) {      // replace the provisional words with the latest guess
+  if (!dLen) dStart = t.selectionStart;     // nothing pending: write where the cursor is now
   const before = t.value.slice(0, dStart);
   const gap = s => s && before && !/\s$/.test(before) ? ' ' : '';
-  const fin = finalText ? gap(finalText) + finalText : '';
+  let fin = finalText ? gap(finalText) + finalText : '';
   const finStart = dStart + fin.length - finalText.length;
   const beforeInterim = before + fin;
-  const int = interim ? (beforeInterim && !/\s$/.test(beforeInterim) ? ' ' : '') + interim : '';
+  let int = interim ? (beforeInterim && !/\s$/.test(beforeInterim) ? ' ' : '') + interim : '';
+  const after = t.value[dStart + dLen];     // writing in front of existing words: keep a space after
+  const pad = after && !/\s/.test(after) && (fin || int) ? ' ' : '';
+  if (pad && int) int += pad;
+  if (pad && !int) fin += pad;
   t.setRangeText(fin + int, dStart, dStart + dLen, 'end');
   dStart += fin.length; dLen = int.length;
+  intStart = dStart + int.length - (pad && int ? 1 : 0) - interim.length;
   t.setSelectionRange(dStart + dLen, dStart + dLen);
   showInterim(); save(); place();
   return finStart;
@@ -333,27 +340,44 @@ function startRec() {
   if (!SR) { flashNote('Dictation needs Chrome or Edge'); stopMic(); return; }
   const r = rec = new SR();
   r.lang = LANG(); r.continuous = true; r.interimResults = true;
+  r.onstart = r.onaudiostart = () => { lastEvent = Date.now(); };
   r.onresult = e => {
     if (r !== rec) return;
+    lastEvent = Date.now(); backoff = 0;
     let fin = '', int = '';
     for (let i = e.resultIndex; i < e.results.length; i++)
       (e.results[i].isFinal ? (s => fin += s) : (s => int += s))(e.results[i][0].transcript);
-    const raw = fin.trim(), shown = mixFix(raw);
-    const at = putText(shown, mixFix(int.trim()));
+    const raw = fin.trim(), shown = mixFix(raw), intRaw = int.trim(), intShown = mixFix(intRaw);
+    const at = putText(shown, intShown);
     if (mixed && raw) queueFix(raw, shown, at);
+    pendInt = intRaw ? { raw: intRaw, shown: intShown, start: intStart } : null;
   };
   r.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); }
-    else if (e.error === 'network') { flashNote('Dictation needs internet'); stopMic(); }
     else if (e.error === 'language-not-supported') { flashNote(LANG() + ' not supported here'); stopMic(); }
+    else if (e.error !== 'no-speech' && e.error !== 'aborted') {   // network hiccup, mic busy: keep trying, a bit slower each time
+      backoff = Math.min(backoff ? backoff * 2 : 500, 5000);
+      if (e.error === 'network') flashNote('Dictation: reconnecting…');
+    }
   };
-  r.onend = () => { if (r === rec && listening) startRec(); };   // Chrome stops after silence: carry on
+  r.onend = () => {                         // Chrome stops after silence or a hiccup: carry on
+    lastEvent = Date.now();
+    if (r === rec && listening) backoff ? setTimeout(() => { if (r === rec && listening) startRec(); }, backoff) : startRec();
+  };
   try { r.start(); }                        // if Chrome is still closing the last one, try again shortly
   catch (e) { setTimeout(() => { if (listening && rec === r) try { r.start(); } catch (_) { restartRec(); } }, 300); }
 }
-function restartRec() {                     // language switched mid-dictation: keep what was heard, listen anew
+function commitInterim() {                  // keep the words still being guessed as they are
+  if (mixed && pendInt && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
+  pendInt = null; dStart += dLen; dLen = 0; showInterim();
+}
+// You typed, deleted or clicked while dictating: keep what was heard and carry on listening from the cursor
+function userEdit() { if (dLen) restartRec(); }
+// Watchdog: if Chrome goes silent without telling us (no start, result or end for 20 s), start it again
+setInterval(() => { if (listening && Date.now() - lastEvent > 20000) { lastEvent = Date.now(); restartRec(); } }, 4000);
+function restartRec() {                     // language switched, or you edited: keep what was heard, listen anew
   const old = rec; rec = null;
-  dStart += dLen; dLen = 0; showInterim();
+  commitInterim();
   if (!old) return startRec();
   const go = () => { if (listening && !rec) startRec(); };
   old.onend = go; old.abort(); setTimeout(go, 400);  // start the new language once the old one has let go
@@ -366,7 +390,7 @@ async function startMic(mix = false) {
   mixed = mix; listening = true;
   document.body.classList.add('mic'); document.body.classList.toggle('mix', mix);
   (mix ? mixBtn : micBtn).setAttribute('aria-pressed', 'true');
-  dStart = t.selectionStart; dLen = 0;
+  dStart = t.selectionStart; dLen = 0; lastEvent = Date.now(); backoff = 0;
   live.textContent = mix ? 'Mixed dictation on' : 'Dictating in ' + (en ? 'English' : 'Bengali');
   startRec();
 }
@@ -375,6 +399,8 @@ function stopMic() {
   listening = false; document.body.classList.remove('mic', 'mix');
   micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false');
   const old = rec; rec = null; if (old) old.abort();
+  if (mixed && pendInt && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
+  pendInt = null;
   if (dLen) {                               // keep what was heard, drop only the tint
     const end = dStart + dLen; dStart = end; dLen = 0;
     if (!/\s/.test(t.value[end] || ' ')) t.setRangeText(' ', end, end, 'end');

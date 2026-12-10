@@ -53,7 +53,7 @@ Never translate Bengali into English. Return exactly one item per input word: sa
     return out.map((o, i) => {
       const w = input[i];
       if (typeof o !== 'string' || !o || /\s/.test(o)) return null;
-      if (o === w) return o;
+      if (o === w) return null;                                                      // unchanged: keep our own guess
       if (LATIN.test(w)) return LATIN.test(o) && !BN.test(o) ? o : null;            // a Latin word stays Latin
       if (root.Mix && root.Mix.isNative(w)) return null;                             // common Bengali word: never
       return BN.test(w) && LATIN.test(o) && soundsAlike(w, o) ? o : null;
