@@ -30,6 +30,12 @@
   .tag{position:absolute;z-index:2;pointer-events:none;font:700 12px/1 system-ui,sans-serif;color:var(--c);opacity:0}
   body.k .tag{animation:tag 1.6s ease-out}
   @keyframes tag{0%,55%{opacity:1}100%{opacity:0}}
+  /* Dictation: words still being recognised sit on a faint tint until they are final */
+  .hl{position:absolute;z-index:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;color:transparent;pointer-events:none}
+  .hl mark{color:transparent;background:color-mix(in srgb,var(--c) 18%,transparent);border-radius:4px}
+  body.mic .mode{animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 45%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 0%,transparent)}}
+  body.mic #mic{color:var(--c)}
   .mirror{position:absolute;top:0;left:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none}
 
   /* Small dial pinned to the window corner: always visible, turns like a clock hand when the mode changes */
@@ -48,11 +54,12 @@
   footer .sp{margin-left:auto}
   footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px}
   footer button:hover{color:var(--text)}
-  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} }
+  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .mode{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 40%,transparent)} }
 </style>
 </head>
 <body>
 <div class="editor" id="editor">
+  <div class="hl" id="hl" aria-hidden="true"></div>
   <span class="tag" id="tag">অ</span>
   <textarea id="t" autofocus spellcheck="false" aria-label="Writing area"
     placeholder="Start writing… amar kache onno option chilo na"></textarea>
@@ -62,8 +69,9 @@
   <span id="live" role="status" style="position:absolute;left:-9999px"></span>
 </div>
 <footer>
-  <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English</span>
+  <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> dictate</span>
   <span class="sp" id="note"></span>
+  <button id="mic" title="Dictate in the current language (Ctrl+D)">● Dictate</button>
   <button id="copy">Copy</button>
   <button id="clear">Clear</button>
 </footer>
@@ -152,6 +160,7 @@ function toggle() {
   live.textContent = en ? 'English' : 'Bengali';
   tag.textContent = en ? 'A' : 'অ';
   place(); flare();
+  if (listening) restartRec();              // keep dictating, now in the other language
 }
 
 // A "tap" is Option/Alt pressed and released with nothing else in between
@@ -165,6 +174,8 @@ addEventListener('mouseup', () => { if (!getSelection().toString()) focusText();
 
 addEventListener('keydown', e => {
   if (!e.metaKey && !e.ctrlKey && e.key !== 'Tab') focusText();
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); if (!e.repeat) toggleMic(); return; }
+  if (listening && !e.metaKey && !e.ctrlKey && (e.key.length === 1 || ['Enter','Backspace','Delete','Escape'].includes(e.key))) stopMic();
   if (e.key === 'Alt') { if (!e.repeat) altTap = !e.ctrlKey && !e.metaKey && !e.shiftKey; return; }
   altTap = false;
   if (e.key === 'Escape' && !en) { e.preventDefault(); keep = true; }
@@ -175,7 +186,7 @@ addEventListener('keyup', e => {
   if (altTap) toggle();
   altTap = false;
 });
-addEventListener('mousedown', () => altTap = false);
+addEventListener('mousedown', e => { altTap = false; if (listening && e.target === t) stopMic(); });
 addEventListener('blur', () => altTap = false);
 
 t.addEventListener('input', e => {
@@ -191,15 +202,92 @@ modeBtn.onclick = toggle;
 
 let noteTimer;
 function flashNote(s) { note.textContent = s; clearTimeout(noteTimer); noteTimer = setTimeout(() => note.textContent = '', 1500); }
-for (const b of [document.getElementById('copy'), document.getElementById('clear')])
+for (const b of [document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic')])
   b.addEventListener('mousedown', e => e.preventDefault());
 document.getElementById('copy').onclick = async () => {
   await commitWord(); await navigator.clipboard.writeText(t.value); flashNote('Copied');
 };
 document.getElementById('clear').onclick = () => {
   if (t.value && !confirm('Clear all text?')) return;
+  stopMic();
   t.value = ''; keep = false; localStorage.removeItem(KEY); t.focus(); place();
 };
+
+// ---- dictation: Chrome's speech recognition, in the language of the current mode ----
+const hl = document.getElementById('hl'), micBtn = document.getElementById('mic');
+let rec = null, listening = false, dStart = 0, dLen = 0;
+const LANG = () => en ? 'en-IN' : 'bn-IN';
+
+function showInterim() {                    // tint the words that may still change
+  const cs = getComputedStyle(t);
+  Object.assign(hl.style, { font: cs.font, padding: cs.padding, lineHeight: cs.lineHeight, letterSpacing: cs.letterSpacing,
+    left: t.offsetLeft + 'px', top: t.offsetTop + 'px', width: t.clientWidth + 'px', height: t.clientHeight + 'px' });
+  hl.textContent = '';
+  if (dLen) {
+    const m = document.createElement('mark'); m.textContent = t.value.slice(dStart, dStart + dLen);
+    hl.append(t.value.slice(0, dStart), m, t.value.slice(dStart + dLen) + '\n');
+  }
+  hl.scrollTop = t.scrollTop;
+}
+t.addEventListener('scroll', () => hl.scrollTop = t.scrollTop);
+
+function putText(finalText, interim) {      // replace the provisional words with the latest guess
+  const before = t.value.slice(0, dStart);
+  const gap = s => s && before && !/\s$/.test(before) ? ' ' : '';
+  const fin = finalText ? gap(finalText) + finalText : '';
+  const beforeInterim = before + fin;
+  const int = interim ? (beforeInterim && !/\s$/.test(beforeInterim) ? ' ' : '') + interim : '';
+  t.setRangeText(fin + int, dStart, dStart + dLen, 'end');
+  dStart += fin.length; dLen = int.length;
+  t.setSelectionRange(dStart + dLen, dStart + dLen);
+  showInterim(); save(); place(); flare();
+}
+
+function startRec() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { flashNote('Dictation needs Chrome or Edge'); stopMic(); return; }
+  const r = rec = new SR();
+  r.lang = LANG(); r.continuous = true; r.interimResults = true;
+  r.onresult = e => {
+    if (r !== rec) return;
+    let fin = '', int = '';
+    for (let i = e.resultIndex; i < e.results.length; i++)
+      (e.results[i].isFinal ? (s => fin += s) : (s => int += s))(e.results[i][0].transcript);
+    putText(fin.trim(), int.trim());
+  };
+  r.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); }
+    else if (e.error === 'network') { flashNote('Dictation needs internet'); stopMic(); }
+    else if (e.error === 'language-not-supported') { flashNote(LANG() + ' not supported here'); stopMic(); }
+  };
+  r.onend = () => { if (r === rec && listening) startRec(); };   // Chrome stops after silence: carry on
+  try { r.start(); } catch (e) {}
+}
+function restartRec() {                     // language switched mid-dictation: keep what was heard, listen anew
+  const old = rec; rec = null; if (old) old.abort();
+  dStart += dLen; dLen = 0; showInterim(); startRec();
+}
+
+async function startMic() {
+  if (listening) return;
+  await commitWord();                       // finish any Roman word first
+  listening = true; document.body.classList.add('mic'); micBtn.textContent = '■ Stop';
+  dStart = t.selectionStart; dLen = 0;
+  live.textContent = 'Dictating in ' + (en ? 'English' : 'Bengali');
+  startRec();
+}
+function stopMic() {
+  if (!listening) return;
+  listening = false; document.body.classList.remove('mic'); micBtn.textContent = '● Dictate';
+  const old = rec; rec = null; if (old) old.abort();
+  if (dLen) {                               // keep what was heard, drop only the tint
+    const end = dStart + dLen; dStart = end; dLen = 0;
+    if (!/\s/.test(t.value[end] || ' ')) t.setRangeText(' ', end, end, 'end');
+  }
+  showInterim(); save(); live.textContent = 'Dictation off';
+}
+const toggleMic = () => listening ? stopMic() : startMic();
+micBtn.onclick = toggleMic;
 </script>
 </body>
 </html>
