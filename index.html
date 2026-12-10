@@ -85,7 +85,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
   </button>
-  <button class="mixf" id="mixmic" hidden type="button" title="Mixed dictation: speak Bangla, English words stay English" aria-label="Mixed dictation" aria-pressed="false">
+  <button class="mixf" id="mixmic" type="button" title="Mixed dictation: speak Bangla, English words stay English" aria-label="Mixed dictation" aria-pressed="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><b>অA</b>
   </button>
@@ -98,6 +98,7 @@
   <button id="clear">Clear</button>
 </footer>
 
+<script src="mix.js"></script>
 <script>
 const t = document.getElementById('t'), live = document.getElementById('live'), note = document.getElementById('note');
 const cache = new Map();
@@ -241,17 +242,10 @@ let rec = null, listening = false, dStart = 0, dLen = 0;
 const LANG = () => mixed || !en ? 'bn-IN' : 'en-IN';
 let mixed = false;                          // mixed mic: always listens in Bengali, then puts English words back in English
 const mixBtn = document.getElementById('mixmic');
-let enMap = null;                           // Bengali spelling of an English word -> the English word (words.json)
-const loadMap = () => enMap ? Promise.resolve() :
-  fetch('words.json').then(r => r.json()).then(m => { enMap = m; }).catch(() => { enMap = {}; flashNote('Word list did not load'); });
-function mixFix(text) {
-  if (!mixed || !enMap || !text) return text;
-  return text.split(/(\s+)/).map(tok => {
-    const m = /^([^\u0980-\u09FF]*)([\u0980-\u09FF]+)([^\u0980-\u09FF]*)$/.exec(tok);
-    const w = m && enMap[m[2].normalize('NFC')];
-    return w ? m[1] + w + m[3] : tok;
-  }).join('');
-}
+// The word-by-word English/Bengali decider lives in mix.js; its word data (words.json) loads on first use
+const loadMap = () => window.Mix && Mix.ready() ? Promise.resolve() :
+  fetch('words.json').then(r => r.json()).then(m => Mix.load(m)).catch(() => flashNote('Word list did not load'));
+const mixFix = text => mixed && window.Mix && Mix.ready() ? Mix.fix(text) : text;
 
 function showInterim() {                    // tint the words that may still change
   const cs = getComputedStyle(t);
