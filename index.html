@@ -26,10 +26,10 @@
     font:22px/1.8 "Noto Sans Bengali","Kohinoor Bangla",system-ui,sans-serif;padding:8px 56px 24px 4px}
   textarea::placeholder{color:var(--muted)}
 
-  /* Mode tag: a tiny অ / A rides beside the cursor while you type, fades when you pause */
-  .tag{position:absolute;z-index:2;pointer-events:none;font:700 12px/1 system-ui,sans-serif;color:var(--c);opacity:0}
+  /* Mode tag: a tiny অ / A always sits beside the cursor, faint while you write, bright for a moment when you switch */
+  .tag{position:absolute;z-index:2;pointer-events:none;font:700 12px/1 system-ui,sans-serif;color:var(--c);opacity:.5}
   body.k .tag{animation:tag 1.6s ease-out}
-  @keyframes tag{0%,55%{opacity:1}100%{opacity:0}}
+  @keyframes tag{0%{opacity:1;transform:scale(1.35)}30%{opacity:1;transform:scale(1)}100%{opacity:.5}}
   /* Dictation: words still being recognised sit on a faint tint until they are final */
   .hl{position:absolute;z-index:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;color:transparent;pointer-events:none}
   .hl mark{color:transparent;background:color-mix(in srgb,var(--c) 18%,transparent);border-radius:4px}
@@ -193,7 +193,7 @@ t.addEventListener('input', e => {
   if ((e.inputType === 'insertText' && /^[ .,!?;:)"]$/.test(e.data || '')) || e.inputType === 'insertLineBreak')
     commitWord(t.selectionStart - 1);
   else if (keep && e.inputType.startsWith('delete') && !endsInLatin()) keep = false;
-  save(); place(); flare();
+  save(); place();
 });
 
 const modeBtn = document.getElementById('mode');
@@ -240,7 +240,7 @@ function putText(finalText, interim) {      // replace the provisional words wit
   t.setRangeText(fin + int, dStart, dStart + dLen, 'end');
   dStart += fin.length; dLen = int.length;
   t.setSelectionRange(dStart + dLen, dStart + dLen);
-  showInterim(); save(); place(); flare();
+  showInterim(); save(); place();
 }
 
 function startRec() {
