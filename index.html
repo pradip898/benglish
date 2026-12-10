@@ -3,78 +3,77 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Benglish – type Bengali + English together</title>
+<meta name="color-scheme" content="light dark">
+<meta name="darkreader-lock">
+<title>Benglish</title>
 <style>
-  :root{--accent:#0b8a63;--tint:#f2fbf7}
-  body.en{--accent:#2f5bd7;--tint:#f3f6ff}
-  body{font:18px/1.6 system-ui,sans-serif;max-width:860px;margin:28px auto;padding:0 16px;color:#222}
-  h1{font-size:22px;margin:0 0 4px}
-  .hint{font-size:14px;color:#555;margin:0 0 16px}
-  kbd{background:#eee;border:1px solid #bbb;border-radius:4px;padding:1px 6px;font-size:13px}
-
-  .switch{position:relative;display:grid;grid-template-columns:1fr 1fr;width:300px;margin:0 auto 14px;padding:5px;
-    border:0;border-radius:999px;background:#ececec;cursor:pointer;font:600 18px system-ui,sans-serif}
-  .thumb{position:absolute;top:5px;bottom:5px;left:5px;width:calc(50% - 5px);border-radius:999px;background:var(--accent);
-    box-shadow:0 3px 10px rgba(0,0,0,.22);transition:transform .38s cubic-bezier(.3,1.5,.5,1),background .3s}
-  body.en .thumb{transform:translateX(100%)}
-  .opt{position:relative;padding:8px 0;text-align:center;color:#777;transition:color .3s}
-  body:not(.en) .bn, body.en .eng{color:#fff}
-
-  .wrap{position:relative}
-  textarea{width:100%;height:320px;font:22px/1.7 "Noto Sans Bengali",system-ui,sans-serif;padding:12px 14px;
-    border:3px solid var(--accent);border-radius:12px;box-sizing:border-box;background:var(--tint);caret-color:var(--accent);
-    transition:border-color .3s,background .3s,box-shadow .3s;outline:none}
-  textarea:focus{box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 18%,transparent)}
-  .flash{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
-  .flash span{min-width:190px;padding:14px 28px;border-radius:20px;background:var(--accent);color:#fff;
-    font:700 38px/1.4 system-ui,sans-serif;text-align:center;opacity:0}
-  .flash span.go{animation:pop .8s ease-out}
-  @keyframes pop{
-    0%{opacity:0;transform:translateY(24px) scale(.6) rotateX(80deg)}
-    25%{opacity:.96;transform:translateY(0) scale(1.06) rotateX(0)}
-    65%{opacity:.96;transform:scale(1)}
-    100%{opacity:0;transform:translateY(-18px) scale(.94)}
+  :root{
+    --bg:#fbfaf7; --text:#1d1d1f; --muted:#8a8a8e; --line:#e4e2dc;
+    --bn:#0b8a63; --en:#2f6fe0;
   }
-
-  .bar{display:flex;gap:10px;align-items:center;margin-top:12px}
-  .bar button{font-size:15px;padding:7px 14px;border:1px solid #888;border-radius:6px;background:#fafafa;cursor:pointer}
-  #status{font-size:14px;font-weight:600;color:var(--accent);margin-left:auto}
-  @media (prefers-reduced-motion:reduce){
-    .thumb{transition:none}
-    .flash span.go{animation:fade .8s}
-    @keyframes fade{0%,70%{opacity:.96}100%{opacity:0}}
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#16171a; --text:#e8e6e1; --muted:#7d7f86; --line:#2b2d32; --bn:#3fc596; --en:#6ea2ff; }
   }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text)}
+  body{font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column}
+
+  .editor{position:relative;flex:1;width:100%;max-width:880px;margin:0 auto;padding:24px 20px 0}
+  textarea{display:block;width:100%;height:100%;resize:none;border:0;outline:none;background:transparent;color:var(--text);
+    font:22px/1.8 "Noto Sans Bengali","Kohinoor Bangla",system-ui,sans-serif;padding:8px 56px 24px 4px;
+    caret-color:var(--bn)}
+  body.en textarea{caret-color:var(--en)}
+  textarea::placeholder{color:var(--muted)}
+
+  /* Small corner dial: shows the current mode, flips when it changes */
+  .mode{position:absolute;top:28px;right:20px;width:38px;height:38px;padding:0;border:0;background:none;
+    cursor:pointer;perspective:200px}
+  .dial{display:block;position:relative;width:100%;height:100%;transition:transform .22s ease;transform-style:preserve-3d}
+  body.en .dial{transform:rotateY(180deg)}
+  .face{position:absolute;inset:0;display:grid;place-items:center;border-radius:50%;backface-visibility:hidden;
+    font:600 17px/1 system-ui,sans-serif;border:2px solid currentColor}
+  .face.bn{color:var(--bn)}
+  .face.en{color:var(--en);transform:rotateY(180deg)}
+  .face.bn::after,.face.en::after{content:"";position:absolute;inset:3px;border-radius:50%;background:currentColor;opacity:.12}
+
+  footer{display:flex;gap:16px;align-items:center;width:100%;max-width:880px;margin:0 auto;padding:10px 24px 14px;
+    border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+  footer kbd{font:12px system-ui,sans-serif;padding:0 5px;border:1px solid var(--line);border-radius:4px}
+  footer .sp{margin-left:auto}
+  footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px}
+  footer button:hover{color:var(--text)}
+  @media (prefers-reduced-motion:reduce){ .dial{transition:none} }
 </style>
 </head>
 <body>
-<h1>Benglish: type Bengali + English together</h1>
-<p class="hint">
-  Tap <kbd>Option</kbd> / <kbd>Alt</kbd> once to switch between বাংলা and English. Tap again to switch back.<br>
-  In বাংলা mode, type in English letters and press <kbd>Space</kbd>. <kbd>Esc</kbd> keeps just the current word in English.
-</p>
-
-<button class="switch" id="switch" type="button" aria-label="Switch typing language">
-  <span class="thumb"></span><span class="opt bn">বাংলা</span><span class="opt eng">English</span>
-</button>
-
-<div class="wrap">
-  <textarea id="t" autofocus spellcheck="false" placeholder="amar kache onno … (tap Option) option (tap Option) chilo na"></textarea>
-  <div class="flash" aria-hidden="true"><span id="flash"></span></div>
+<div class="editor">
+  <textarea id="t" autofocus spellcheck="false" aria-label="Writing area"
+    placeholder="Start writing… amar kache onno option chilo na"></textarea>
+  <button class="mode" id="mode" type="button" title="Mode (tap Option / Alt to switch)" aria-label="Switch language">
+    <span class="dial"><span class="face bn">অ</span><span class="face en">A</span></span>
+  </button>
+  <span id="live" role="status" style="position:absolute;left:-9999px"></span>
 </div>
-
-<div class="bar">
+<footer>
+  <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English</span>
+  <span class="sp" id="note"></span>
   <button id="copy">Copy</button>
   <button id="clear">Clear</button>
-  <span id="status" role="status"></span>
-</div>
+</footer>
 
 <script>
-const t = document.getElementById('t'), st = document.getElementById('status');
-const sw = document.getElementById('switch'), fl = document.getElementById('flash');
+const t = document.getElementById('t'), live = document.getElementById('live'), note = document.getElementById('note');
 const cache = new Map();
 const pending = [];            // words waiting for their Bengali conversion
 let en = false;                // typing mode: false = Bengali, true = English
 let keep = false;              // current word must stay as typed
+
+// ---- autosave: text survives reloads and closed tabs ----
+const KEY = 'benglish-text';
+t.value = localStorage.getItem(KEY) || '';
+t.setSelectionRange(t.value.length, t.value.length);
+let saveTimer;
+function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => localStorage.setItem(KEY, t.value), 300); }
 
 const API = w => 'https://inputtools.google.com/request?text=' + encodeURIComponent(w) +
   '&itc=bn-t-i0-und&num=1&cp=0&cs=1&ie=utf-8&oe=utf-8&app=demopage';
@@ -90,15 +89,10 @@ async function toBengali(w) {
   } catch (e) { return w; }
 }
 
-function showStatus() {
-  st.textContent = en ? 'English mode' : keep ? 'This word stays English' : 'বাংলা mode';
-}
-function setKeep(on) { keep = on; showStatus(); }
-
 async function commitWord(pos = t.selectionStart) {
   const m = /[A-Za-z]+$/.exec(t.value.slice(0, pos));
   const skip = en || keep;
-  setKeep(false);
+  keep = false;
   if (!m || skip) return;
   const item = { word: m[0], start: pos - m[0].length };
   pending.push(item);                       // later words may resolve first; keep offsets in sync
@@ -106,11 +100,11 @@ async function commitWord(pos = t.selectionStart) {
   pending.splice(pending.indexOf(item), 1);
   if (bn === item.word || t.value.slice(item.start, item.start + item.word.length) !== item.word) return;
   const delta = bn.length - item.word.length, end = item.start + item.word.length;
-  const cur = t.selectionStart;
+  const cur = t.selectionStart, curEnd = t.selectionEnd;
   t.setRangeText(bn, item.start, end, 'preserve');
   pending.forEach(p => { if (p.start >= end) p.start += delta; });
-  const c = cur >= end ? cur + delta : cur;
-  t.setSelectionRange(c, c);
+  t.setSelectionRange(cur >= end ? cur + delta : cur, curEnd >= end ? curEnd + delta : curEnd);
+  save();
 }
 
 const endsInLatin = () => /[A-Za-z]$/.test(t.value.slice(0, t.selectionStart));
@@ -120,9 +114,7 @@ function toggle() {
   en = !en;
   keep = !en && endsInLatin();              // an English word just typed is never converted
   document.body.classList.toggle('en', en);
-  showStatus();
-  fl.textContent = en ? 'English' : 'বাংলা';
-  fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');   // restart animation
+  live.textContent = en ? 'English' : 'Bengali';
 }
 
 // A "tap" is Option/Alt pressed and released with nothing else in between
@@ -130,7 +122,7 @@ let altTap = false;
 addEventListener('keydown', e => {
   if (e.key === 'Alt') { if (!e.repeat) altTap = !e.ctrlKey && !e.metaKey && !e.shiftKey; return; }
   altTap = false;
-  if (e.key === 'Escape' && !en) { e.preventDefault(); setKeep(true); }
+  if (e.key === 'Escape' && !en) { e.preventDefault(); keep = true; }
 });
 addEventListener('keyup', e => {
   if (e.key !== 'Alt') return;
@@ -141,18 +133,28 @@ addEventListener('keyup', e => {
 addEventListener('mousedown', () => altTap = false);
 addEventListener('blur', () => altTap = false);
 
-// Commit after the delimiter is inserted
 t.addEventListener('input', e => {
   if ((e.inputType === 'insertText' && /^[ .,!?;:)"]$/.test(e.data || '')) || e.inputType === 'insertLineBreak')
     commitWord(t.selectionStart - 1);
-  else if (keep && e.inputType.startsWith('delete') && !endsInLatin()) setKeep(false);
+  else if (keep && e.inputType.startsWith('delete') && !endsInLatin()) keep = false;
+  save();
 });
 
-sw.addEventListener('mousedown', e => e.preventDefault());   // keep the cursor in the text box
-sw.onclick = () => { toggle(); t.focus(); };
-document.getElementById('copy').onclick = async () => { await commitWord(); navigator.clipboard.writeText(t.value); };
-document.getElementById('clear').onclick = () => { t.value = ''; setKeep(false); t.focus(); };
-showStatus();
+const modeBtn = document.getElementById('mode');
+modeBtn.addEventListener('mousedown', e => e.preventDefault());   // keep the cursor where it is
+modeBtn.onclick = toggle;
+
+let noteTimer;
+function flashNote(s) { note.textContent = s; clearTimeout(noteTimer); noteTimer = setTimeout(() => note.textContent = '', 1500); }
+for (const b of [document.getElementById('copy'), document.getElementById('clear')])
+  b.addEventListener('mousedown', e => e.preventDefault());
+document.getElementById('copy').onclick = async () => {
+  await commitWord(); await navigator.clipboard.writeText(t.value); flashNote('Copied');
+};
+document.getElementById('clear').onclick = () => {
+  if (t.value && !confirm('Clear all text?')) return;
+  t.value = ''; keep = false; localStorage.removeItem(KEY); t.focus();
+};
 </script>
 </body>
 </html>
