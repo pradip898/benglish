@@ -77,7 +77,7 @@
   <div class="hl" id="hl" aria-hidden="true"></div>
   <span class="tag" id="tag">অ</span>
   <textarea id="t" autofocus spellcheck="false" aria-label="Writing area"
-    placeholder="Start writing… amar kache onno option chilo na"></textarea>
+    placeholder=""></textarea>
   <button class="mode" id="mode" type="button" title="Mode (tap Option / Alt to switch)" aria-label="Switch language">
     <span class="face bn">অ</span><span class="face en">A</span>
   </button>
@@ -99,8 +99,30 @@
   <button id="clear">Clear</button>
 </footer>
 
-<script src="mix.js?v=5"></script>
-<script src="aifix.js?v=5"></script>
+<script>
+// A fresh line of encouragement in the empty page, different each time you open it
+(() => {
+  const LINES = [
+    'আজকের একটা লাইন, কালকের একটা বই।',
+    'Write the first sentence. The rest will follow.',
+    'ছোট ছোট পদক্ষেপেই বড় পথ পার হয়।',
+    'Your voice matters. Put it on the page.',
+    'শুরু করাটাই সবচেয়ে বড় সাহস।',
+    'One honest page beats a perfect plan.',
+    'যা ভাবছো, লিখে ফেলো, ভাবনা পরিষ্কার হবে।',
+    'Progress, not perfection.',
+    'আজ যা লিখবে, সেটাই তোমার গল্প।',
+    'Small steps every day add up to big things.',
+    'নিজের উপর বিশ্বাস রাখো, বাকিটা সময় বলবে।',
+    'Every expert was once a beginner.',
+    'প্রতিটা দিন নতুন করে শুরু করার সুযোগ।',
+    'Say it out loud. Then make it real.',
+  ];
+  document.getElementById('t').placeholder = LINES[Math.floor(Math.random() * LINES.length)];
+})();
+</script>
+<script src="mix.js?v=6"></script>
+<script src="aifix.js?v=6"></script>
 <script>
 const t = document.getElementById('t'), live = document.getElementById('live'), note = document.getElementById('note');
 const cache = new Map();
@@ -185,7 +207,7 @@ function toggle() {
   live.textContent = en ? 'English' : 'Bengali';
   tag.textContent = en ? 'A' : 'অ';
   place(); flare();
-  if (listening) restartRec();              // keep dictating, now in the other language
+  if (listening && !(rec && rec.dual)) restartRec();   // keep dictating, now in the other language (mixed typing hears both already)
 }
 
 // A "tap" is Option/Alt pressed and released with nothing else in between
@@ -247,8 +269,11 @@ const LANG = () => en ? 'en-IN' : 'bn-IN';   // mixed typing in A mode listens i
 let mixed = false;                          // mixed typing: listens in Bengali, then puts English words back in English
 const mixBtn = document.getElementById('mixmic');
 // The word-by-word English/Bengali decider lives in mix.js; its word data (words.json) loads on first use
-const loadMap = () => window.Mix && Mix.ready() ? Promise.resolve() :
-  fetch('words.json?v=4').then(r => r.json()).then(m => Mix.load(m)).catch(() => flashNote('Word list did not load'));
+let enWords = null;                         // common English words: tells an English sentence from Bengali heard as English
+const loadMap = () => Promise.all([
+  window.Mix && Mix.ready() ? 0 : fetch('words.json?v=6').then(r => r.json()).then(m => Mix.load(m)).catch(() => flashNote('Word list did not load')),
+  enWords ? 0 : fetch('en.txt?v=6').then(r => r.text()).then(x => { enWords = new Set(x.split('\n')); }).catch(() => {}),
+]);
 const mixing = () => mixed && !en;          // mixed typing on the Bengali side: put English words back in English
 const mixFix = text => mixing() && window.Mix && Mix.ready() ? Mix.fix(text) : text;
 
@@ -337,12 +362,22 @@ function applyFix(seg, out) {
   showInterim(); save(); place();
 }
 
+// Something went wrong: only a microphone that never worked turns the mic off; anything else, try again a bit slower
+function recError(err) {
+  if (err === 'no-speech' || err === 'aborted') return;
+  if (!heard && (err === 'not-allowed' || err === 'service-not-allowed' || err === 'audio-capture')) { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); return; }
+  if (err === 'language-not-supported') { flashNote(LANG() + ' not supported here'); stopMic(); return; }
+  backoff = Math.min(backoff ? backoff * 2 : 500, 5000);
+  if (err === 'network') flashNote('Dictation: reconnecting…');
+}
 function startRec() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { flashNote('Dictation needs Chrome or Edge'); stopMic(); return; }
+  if (mixed && dualOK && micTrack && micTrack.readyState === 'live') return startRound(SR);
   const r = rec = new SR();
   r.lang = LANG(); r.continuous = true; r.interimResults = true;
-  r.onstart = r.onaudiostart = () => { lastEvent = Date.now(); };
+  r.onstart = () => { lastEvent = Date.now(); };
+  r.onaudiostart = () => { lastEvent = Date.now(); heard = true; };
   r.onresult = e => {
     if (r !== rec) return;
     lastEvent = Date.now(); backoff = 0;
@@ -354,20 +389,96 @@ function startRec() {
     if (mixing() && raw) queueFix(raw, shown, at);
     pendInt = intRaw ? { raw: intRaw, shown: intShown, start: intStart, ai: mixing() } : null;
   };
-  r.onerror = e => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); }
-    else if (e.error === 'language-not-supported') { flashNote(LANG() + ' not supported here'); stopMic(); }
-    else if (e.error !== 'no-speech' && e.error !== 'aborted') {   // network hiccup, mic busy: keep trying, a bit slower each time
-      backoff = Math.min(backoff ? backoff * 2 : 500, 5000);
-      if (e.error === 'network') flashNote('Dictation: reconnecting…');
-    }
-  };
+  r.onerror = e => { if (r === rec) recError(e.error); };
   r.onend = () => {                         // Chrome stops after silence or a hiccup: carry on
     lastEvent = Date.now();
     if (r === rec && listening) backoff ? setTimeout(() => { if (r === rec && listening) startRec(); }, backoff) : startRec();
   };
   try { r.start(); }                        // if Chrome is still closing the last one, try again shortly
   catch (e) { setTimeout(() => { if (listening && rec === r) try { r.start(); } catch (_) { restartRec(); } }, 300); }
+}
+
+// ---- Mixed typing: hear every sentence in Bengali and in English at once, then keep the one that fits ----
+// Each round is one sentence: both listeners start together, the round ends when both have their final words
+// (or 1.2 s after the first), and the next round starts at once.
+let micTrack = null, dualOK = true, heard = false;
+async function getMic() {
+  if (micTrack && micTrack.readyState === 'live') return micTrack;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    micTrack = st.getAudioTracks()[0];
+  } catch (_) { micTrack = null; }
+  return micTrack;
+}
+function dropMic() { if (micTrack) micTrack.stop(); micTrack = null; }
+const fixBn = x => window.Mix && Mix.ready() ? Mix.fix(x) : x;
+// English if nearly every word is a real English word and nothing much was lost; the অ/A dial breaks ties
+function pickSide(b, e) {
+  const ew = e.toLowerCase().match(/[a-z0-9']+/g) || [];
+  const bw = b.split(/\s+/).filter(w => /[\u0980-\u09ff\w]/.test(w));
+  if (!ew.length) return 'bn';
+  if (!bw.length) return 'en';
+  const eng = ew.filter(w => /[\d']/.test(w) || (enWords && enWords.has(w))).length / ew.length;
+  return eng >= (en ? 0.6 : 0.8) && ew.length >= 0.6 * bw.length ? 'en' : 'bn';
+}
+function startRound(SR) {
+  const round = rec = { dual: true, over: false, fin: {}, int: {}, done: {}, timer: 0, onend: null, parts: [] };
+  const end = keep => {
+    if (round.over) return; round.over = true; clearTimeout(round.timer);
+    for (const r of round.parts) { r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (_) {} }
+    if (keep && rec === round) {
+      const b = (round.fin.bn ?? round.int.bn ?? '').trim(), e = (round.fin.en ?? round.int.en ?? '').trim();
+      if (b || e) {
+        const side = pickSide(b, e), raw = side === 'bn' ? b : e, shown = side === 'bn' ? fixBn(b) : e;
+        const at = putText(shown, '');
+        if (side === 'bn' && raw) queueFix(raw, shown, at);
+        pendInt = null; backoff = 0;
+      } else if (dLen) putText('', '');
+      rec = null;
+      if (listening) backoff ? setTimeout(() => { if (listening && !rec) startRec(); }, backoff) : startRec();
+    }
+    setTimeout(() => round.onend && round.onend(), 0);
+  };
+  round.abort = () => end(false);
+  const showInt = () => {                   // the words being guessed, from whichever side fits so far
+    const so = x => ((round.fin[x] || '') + ' ' + (round.int[x] || '')).trim();
+    const k = pickSide(so('bn'), so('en'));
+    const raw = so(k), shown = k === 'bn' ? fixBn(raw) : raw;
+    putText('', shown);
+    pendInt = raw ? { raw, shown, start: intStart, ai: k === 'bn' } : null;
+  };
+  for (const [k, lang] of [['bn', 'bn-IN'], ['en', 'en-IN']]) {
+    const r = new SR(); r.lang = lang; r.continuous = false; r.interimResults = true;
+    r.onstart = () => { lastEvent = Date.now(); };
+    r.onaudiostart = () => { lastEvent = Date.now(); heard = true; };
+    r.onresult = e => {
+      if (round.over) return;
+      lastEvent = Date.now();
+      let f = '', i = '';
+      for (let j = e.resultIndex; j < e.results.length; j++) e.results[j].isFinal ? f += e.results[j][0].transcript : i += e.results[j][0].transcript;
+      if (f) round.fin[k] = ((round.fin[k] || '') + ' ' + f).trim();
+      round.int[k] = i;
+      showInt();
+      if (round.fin[k] != null && !i) {
+        if (round.fin.bn != null && round.fin.en != null) end(true);
+        else if (!round.timer) round.timer = setTimeout(() => end(true), 1200);
+      }
+    };
+    r.onerror = e => {
+      if (round.over) return;
+      if (e.error === 'aborted') { dualOK = false; return; }   // this Chrome can't run two at once: use one from now on
+      recError(e.error);
+    };
+    r.onend = () => {
+      if (round.over) return;
+      round.done[k] = true;
+      if (round.done.bn && round.done.en) end(true);
+      else if (round.fin[k] != null && !round.timer) round.timer = setTimeout(() => end(true), 1200);
+    };
+    round.parts.push(r);
+  }
+  for (const r of round.parts) try { r.start(micTrack); } catch (_) { dualOK = false; }
+  if (!dualOK) { end(false); rec = null; startRec(); }
 }
 function commitInterim() {                  // keep the words still being guessed as they are
   if (pendInt && pendInt.ai && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
@@ -388,8 +499,8 @@ function restartRec() {                     // language switched, or you edited:
 async function startMic(mix = false) {
   if (listening) stopMic();                 // switching between the two mics
   await commitWord();                       // finish any Roman word first
-  if (mix) { await loadMap(); if (en) toggle(); }   // mixed typing starts on the Bengali side
-  listening = true; setKind(mix);
+  if (mix) { await loadMap(); await getMic(); }
+  listening = true; heard = false; setKind(mix);
   dStart = t.selectionStart; dLen = 0; lastEvent = Date.now(); backoff = 0;
   startRec();
 }
@@ -402,15 +513,16 @@ function setKind(mix) {                     // which mic is on: speech typing or
 // Shift+Option tap: swap between speech typing and mixed typing, keeping the mic on
 async function swapMic() {
   if (!listening) return startMic(true);
-  if (mixed) { setKind(false); flashNote('Speech typing'); return; }
-  await loadMap(); setKind(true); flashNote('Mixed typing');
-  if (en) toggle(); else restartRec();      // listen on the Bengali side, with English words kept English
+  if (mixed) { setKind(false); flashNote('Speech typing'); restartRec(); dropMic(); return; }
+  await loadMap(); await getMic(); setKind(true); flashNote('Mixed typing');
+  restartRec();                             // now hearing Bengali and English at once
 }
 function stopMic() {
   if (!listening) return;
   listening = false; document.body.classList.remove('mic', 'mix');
   micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false');
   const old = rec; rec = null; if (old) old.abort();
+  dropMic();
   if (pendInt && pendInt.ai && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
   pendInt = null;
   if (dLen) {                               // keep what was heard, drop only the tint
