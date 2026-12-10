@@ -124,9 +124,9 @@
     }).join('');
   }
 
-  let rev = null;                                    // English word -> its usual Bengali spellings
+  let rev = null, native = null;                                    // English word -> its usual Bengali spellings
   function load(data) {
-    D = data; protect = new Set(data.protect); rev = new Map();
+    D = data; protect = new Set(data.protect); native = new Set(data.native || []); rev = new Map();
     for (const [b, w] of Object.entries(data.spell)) { if (!rev.has(w)) rev.set(w, []); rev.get(w).push(b); }
   }
   function near(a, b) {                              // edit distance <= 1
@@ -139,5 +139,5 @@
     }
     return d + (a.length - i) + (b.length - j) <= 1;
   }
-  root.Mix = { load, fix, decide, bnUnits, ready: () => !!D };
+  root.Mix = { load, fix, decide, bnUnits, ready: () => !!D, isNative: w => !!native && native.has(w.normalize('NFC')) };
 })(typeof window !== 'undefined' ? window : globalThis);

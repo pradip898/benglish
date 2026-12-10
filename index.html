@@ -94,11 +94,13 @@
 <footer>
   <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> dictate</span>
   <span class="sp" id="note"></span>
+  <button id="ai" title="Mixed mic: let Gemini (free, your own key) fix English words">AI fix: off</button>
   <button id="copy">Copy</button>
   <button id="clear">Clear</button>
 </footer>
 
 <script src="mix.js"></script>
+<script src="aifix.js"></script>
 <script>
 const t = document.getElementById('t'), live = document.getElementById('live'), note = document.getElementById('note');
 const cache = new Map();
@@ -225,7 +227,7 @@ modeBtn.onclick = toggle;
 
 let noteTimer;
 function flashNote(s) { note.textContent = s; clearTimeout(noteTimer); noteTimer = setTimeout(() => note.textContent = '', 1500); }
-for (const b of [document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic'), document.getElementById('mixmic')])
+for (const b of [document.getElementById('ai'), document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic'), document.getElementById('mixmic')])
   b.addEventListener('mousedown', e => e.preventDefault());
 document.getElementById('copy').onclick = async () => {
   await commitWord(); await navigator.clipboard.writeText(t.value); flashNote('Copied');
@@ -264,11 +266,65 @@ function putText(finalText, interim) {      // replace the provisional words wit
   const before = t.value.slice(0, dStart);
   const gap = s => s && before && !/\s$/.test(before) ? ' ' : '';
   const fin = finalText ? gap(finalText) + finalText : '';
+  const finStart = dStart + fin.length - finalText.length;
   const beforeInterim = before + fin;
   const int = interim ? (beforeInterim && !/\s$/.test(beforeInterim) ? ' ' : '') + interim : '';
   t.setRangeText(fin + int, dStart, dStart + dLen, 'end');
   dStart += fin.length; dLen = int.length;
   t.setSelectionRange(dStart + dLen, dStart + dLen);
+  showInterim(); save(); place();
+  return finStart;
+}
+
+// ---- AI fixer: once a sentence is final, Gemini decides word by word which ones were English ----
+const aiBtn = document.getElementById('ai');
+const showAI = () => aiBtn.textContent = 'AI fix: ' + (AIFix.hasKey() ? 'on' : 'off');
+showAI();
+aiBtn.onclick = () => {
+  if (AIFix.hasKey()) { if (confirm('Turn off AI fix and forget the key?')) AIFix.setKey(''); }
+  else {
+    const k = prompt('AI fix uses Google Gemini (free tier) to spot English words in mixed dictation.\n' +
+      'Get a free key at aistudio.google.com/apikey and paste it here.\n' +
+      'It is kept only in this browser. Note: on the free tier Google may use the text to improve its products.');
+    if (k && k.trim()) { AIFix.setKey(k); aiDead = false; }
+  }
+  showAI(); t.focus();
+};
+let segs = [], aiBusy = false, aiDead = false;
+function queueFix(raw, shown, start) {
+  if (aiDead || !AIFix.hasKey()) return;
+  segs.push({ raw, shown, start }); if (!aiBusy) runFix();
+}
+async function runFix() {
+  aiBusy = true;
+  while (segs.length) {
+    const seg = segs[0];
+    try {
+      const words = seg.raw.split(/\s+/);
+      const out = await AIFix.fix(words, t.value.slice(Math.max(0, seg.start - 200), seg.start));
+      if (out) applyFix(seg, out);
+    } catch (e) {
+      if (e.status === 429) flashNote('AI fix: free limit reached for now');
+      else if (e.status === 400 || e.status === 401 || e.status === 403) { flashNote('AI fix: key not accepted'); aiDead = true; segs = []; }
+    }
+    segs.shift();
+  }
+  aiBusy = false;
+}
+function applyFix(seg, out) {
+  const parts = seg.shown.split(/(\s+)/);                  // keep the original spacing
+  let k = 0; const next = parts.map(p => { if (/^\s*$/.test(p)) return p; const o = out[k++]; return o == null ? p : o; }).join('');
+  if (k !== out.length || next === seg.shown) return;
+  let at = seg.start;
+  if (t.value.slice(at, at + seg.shown.length) !== seg.shown) {   // text moved: look nearby
+    const near = t.value.indexOf(seg.shown, Math.max(0, at - 300));
+    if (near < 0 || near > at + 300) return;
+    at = near;
+  }
+  const end = at + seg.shown.length, delta = next.length - seg.shown.length;
+  t.setRangeText(next, at, end, 'preserve');
+  for (const o of segs) if (o !== seg && o.start >= end) o.start += delta;
+  if (dStart >= end) dStart += delta;
   showInterim(); save(); place();
 }
 
@@ -282,7 +338,9 @@ function startRec() {
     let fin = '', int = '';
     for (let i = e.resultIndex; i < e.results.length; i++)
       (e.results[i].isFinal ? (s => fin += s) : (s => int += s))(e.results[i][0].transcript);
-    putText(mixFix(fin.trim()), mixFix(int.trim()));
+    const raw = fin.trim(), shown = mixFix(raw);
+    const at = putText(shown, mixFix(int.trim()));
+    if (mixed && raw) queueFix(raw, shown, at);
   };
   r.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); }
