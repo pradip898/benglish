@@ -81,26 +81,26 @@
   <button class="mode" id="mode" type="button" title="Mode (tap Option / Alt to switch)" aria-label="Switch language">
     <span class="face bn">অ</span><span class="face en">A</span>
   </button>
-  <button class="micf" id="mic" type="button" title="Dictation (Ctrl+D)" aria-label="Dictation" aria-pressed="false">
+  <button class="micf" id="mic" type="button" title="Speech typing (Ctrl+D)" aria-label="Speech typing" aria-pressed="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
   </button>
-  <button class="mixf" id="mixmic" type="button" title="Mixed dictation: speak Bangla, English words stay English" aria-label="Mixed dictation" aria-pressed="false">
+  <button class="mixf" id="mixmic" type="button" title="Mixed typing: speak Bangla, English words stay English (Shift+Option to swap)" aria-label="Mixed typing" aria-pressed="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><b>অA</b>
   </button>
   <span id="live" role="status" style="position:absolute;left:-9999px"></span>
 </div>
 <footer>
-  <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> dictate</span>
+  <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> speech typing · <kbd>Shift</kbd>+<kbd>Option</kbd> mixed typing</span>
   <span class="sp" id="note"></span>
-  <button id="ai" title="Mixed mic: let Gemini (free, your own key) fix English words">AI fix: off</button>
+  <button id="ai" title="Mixed typing: let Gemini (free, your own key) fix English words">AI fix: off</button>
   <button id="copy">Copy</button>
   <button id="clear">Clear</button>
 </footer>
 
-<script src="mix.js?v=4"></script>
-<script src="aifix.js?v=4"></script>
+<script src="mix.js?v=5"></script>
+<script src="aifix.js?v=5"></script>
 <script>
 const t = document.getElementById('t'), live = document.getElementById('live'), note = document.getElementById('note');
 const cache = new Map();
@@ -185,11 +185,11 @@ function toggle() {
   live.textContent = en ? 'English' : 'Bengali';
   tag.textContent = en ? 'A' : 'অ';
   place(); flare();
-  if (listening && !mixed) restartRec();    // keep dictating, now in the other language
+  if (listening) restartRec();              // keep dictating, now in the other language
 }
 
 // A "tap" is Option/Alt pressed and released with nothing else in between
-let altTap = false;
+let altTap = false, altShift = false;
 // Writing always goes into the text box: focus it on load, on returning to the tab, and on any key
 function focusText() { if (document.activeElement !== t) t.focus(); }
 focusText();
@@ -202,15 +202,16 @@ addEventListener('keydown', e => {
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); if (!e.repeat) toggleMic(); return; }
   if (listening && !e.metaKey && !e.ctrlKey && (e.key.length === 1 ||
       ['Enter','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))) userEdit();
-  if (e.key === 'Alt') { if (!e.repeat) altTap = !e.ctrlKey && !e.metaKey && !e.shiftKey; return; }
+  if (e.key === 'Alt') { if (!e.repeat) { altTap = !e.ctrlKey && !e.metaKey; altShift = e.shiftKey; } return; }
+  if (e.key === 'Shift' && e.altKey && altTap) { altShift = true; return; }
   altTap = false;
   if (e.key === 'Escape' && !en) { e.preventDefault(); keep = true; }
 });
 addEventListener('keyup', e => {
   if (e.key !== 'Alt') return;
   e.preventDefault();                       // stops Windows from focusing the browser menu
-  if (altTap) toggle();
-  altTap = false;
+  if (altTap) altShift ? swapMic() : toggle();
+  altTap = altShift = false;
 });
 addEventListener('mousedown', e => { altTap = false; if (listening && e.target === t) userEdit(); });
 addEventListener('blur', () => altTap = false);
@@ -242,13 +243,14 @@ document.getElementById('clear').onclick = () => {
 // ---- dictation: Chrome's speech recognition, in the language of the current mode ----
 const hl = document.getElementById('hl'), micBtn = document.getElementById('mic');
 let rec = null, listening = false, dStart = 0, dLen = 0, lastEvent = 0, backoff = 0, pendInt = null, intStart = 0;
-const LANG = () => mixed || !en ? 'bn-IN' : 'en-IN';
-let mixed = false;                          // mixed mic: always listens in Bengali, then puts English words back in English
+const LANG = () => en ? 'en-IN' : 'bn-IN';   // mixed typing in A mode listens in English, for English sentences
+let mixed = false;                          // mixed typing: listens in Bengali, then puts English words back in English
 const mixBtn = document.getElementById('mixmic');
 // The word-by-word English/Bengali decider lives in mix.js; its word data (words.json) loads on first use
 const loadMap = () => window.Mix && Mix.ready() ? Promise.resolve() :
   fetch('words.json?v=4').then(r => r.json()).then(m => Mix.load(m)).catch(() => flashNote('Word list did not load'));
-const mixFix = text => mixed && window.Mix && Mix.ready() ? Mix.fix(text) : text;
+const mixing = () => mixed && !en;          // mixed typing on the Bengali side: put English words back in English
+const mixFix = text => mixing() && window.Mix && Mix.ready() ? Mix.fix(text) : text;
 
 function showInterim() {                    // tint the words that may still change
   const cs = getComputedStyle(t);
@@ -290,7 +292,7 @@ showAI();
 aiBtn.onclick = () => {
   if (AIFix.hasKey()) { if (confirm('Turn off AI fix and forget the key?')) AIFix.setKey(''); }
   else {
-    const k = prompt('AI fix uses Google Gemini (free tier) to spot English words in mixed dictation.\n' +
+    const k = prompt('AI fix uses Google Gemini (free tier) to spot English words in mixed typing.\n' +
       'Get a free key at aistudio.google.com/apikey and paste it here.\n' +
       'It is kept only in this browser. Note: on the free tier Google may use the text to improve its products.');
     if (k && k.trim()) { AIFix.setKey(k); aiDead = false; }
@@ -349,8 +351,8 @@ function startRec() {
       (e.results[i].isFinal ? (s => fin += s) : (s => int += s))(e.results[i][0].transcript);
     const raw = fin.trim(), shown = mixFix(raw), intRaw = int.trim(), intShown = mixFix(intRaw);
     const at = putText(shown, intShown);
-    if (mixed && raw) queueFix(raw, shown, at);
-    pendInt = intRaw ? { raw: intRaw, shown: intShown, start: intStart } : null;
+    if (mixing() && raw) queueFix(raw, shown, at);
+    pendInt = intRaw ? { raw: intRaw, shown: intShown, start: intStart, ai: mixing() } : null;
   };
   r.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); }
@@ -368,7 +370,7 @@ function startRec() {
   catch (e) { setTimeout(() => { if (listening && rec === r) try { r.start(); } catch (_) { restartRec(); } }, 300); }
 }
 function commitInterim() {                  // keep the words still being guessed as they are
-  if (mixed && pendInt && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
+  if (pendInt && pendInt.ai && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
   pendInt = null; dStart += dLen; dLen = 0; showInterim();
 }
 // You typed, deleted or clicked while dictating: keep what was heard and carry on listening from the cursor
@@ -386,20 +388,30 @@ function restartRec() {                     // language switched, or you edited:
 async function startMic(mix = false) {
   if (listening) stopMic();                 // switching between the two mics
   await commitWord();                       // finish any Roman word first
-  if (mix) await loadMap();
-  mixed = mix; listening = true;
-  document.body.classList.add('mic'); document.body.classList.toggle('mix', mix);
-  (mix ? mixBtn : micBtn).setAttribute('aria-pressed', 'true');
+  if (mix) { await loadMap(); if (en) toggle(); }   // mixed typing starts on the Bengali side
+  listening = true; setKind(mix);
   dStart = t.selectionStart; dLen = 0; lastEvent = Date.now(); backoff = 0;
-  live.textContent = mix ? 'Mixed dictation on' : 'Dictating in ' + (en ? 'English' : 'Bengali');
   startRec();
+}
+function setKind(mix) {                     // which mic is on: speech typing or mixed typing
+  mixed = mix;
+  document.body.classList.add('mic'); document.body.classList.toggle('mix', mix);
+  micBtn.setAttribute('aria-pressed', String(!mix)); mixBtn.setAttribute('aria-pressed', String(mix));
+  live.textContent = mix ? 'Mixed typing' : 'Speech typing in ' + (en ? 'English' : 'Bengali');
+}
+// Shift+Option tap: swap between speech typing and mixed typing, keeping the mic on
+async function swapMic() {
+  if (!listening) return startMic(true);
+  if (mixed) { setKind(false); flashNote('Speech typing'); return; }
+  await loadMap(); setKind(true); flashNote('Mixed typing');
+  if (en) toggle(); else restartRec();      // listen on the Bengali side, with English words kept English
 }
 function stopMic() {
   if (!listening) return;
   listening = false; document.body.classList.remove('mic', 'mix');
   micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false');
   const old = rec; rec = null; if (old) old.abort();
-  if (mixed && pendInt && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
+  if (pendInt && pendInt.ai && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
   pendInt = null;
   if (dLen) {                               // keep what was heard, drop only the tint
     const end = dStart + dLen; dStart = end; dLen = 0;
@@ -407,8 +419,8 @@ function stopMic() {
   }
   showInterim(); save(); live.textContent = 'Dictation off';
 }
-const toggleMic = () => listening && !mixed ? stopMic() : startMic(false);
-micBtn.onclick = toggleMic;
+const toggleMic = () => listening ? stopMic() : startMic(false);   // Ctrl+D: on / off
+micBtn.onclick = () => listening && !mixed ? stopMic() : startMic(false);
 mixBtn.onclick = () => listening && mixed ? stopMic() : startMic(true);
 </script>
 </body>
