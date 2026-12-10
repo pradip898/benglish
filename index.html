@@ -33,9 +33,14 @@
   /* Dictation: words still being recognised sit on a faint tint until they are final */
   .hl{position:absolute;z-index:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;color:transparent;pointer-events:none}
   .hl mark{color:transparent;background:color-mix(in srgb,var(--c) 18%,transparent);border-radius:4px}
-  body.mic .mode{animation:pulse 1.4s ease-in-out infinite}
-  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 45%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 0%,transparent)}}
-  body.mic #mic{color:var(--c)}
+  /* Mic: sits under the dial, dim when off, red and pulsing while it listens */
+  .micf{position:fixed;top:62px;right:18px;z-index:10;width:32px;height:32px;padding:0;border-radius:50%;
+    border:1.5px solid var(--line);background:var(--bg);color:var(--muted);opacity:.6;cursor:pointer;
+    display:grid;place-items:center;transition:opacity .2s,background .2s,color .2s,border-color .2s}
+  .micf:hover{opacity:1}
+  .micf svg{width:16px;height:16px}
+  body.mic .micf{opacity:1;color:#fff;background:#e5484d;border-color:#e5484d;animation:pulse 1.4s ease-in-out infinite}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.5)}50%{box-shadow:0 0 0 7px rgba(229,72,77,0)}}
   .mirror{position:absolute;top:0;left:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none}
 
   /* Small dial pinned to the window corner: always visible, turns like a clock hand when the mode changes */
@@ -54,7 +59,7 @@
   footer .sp{margin-left:auto}
   footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px}
   footer button:hover{color:var(--text)}
-  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .mode{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 40%,transparent)} }
+  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .micf{animation:none;box-shadow:0 0 0 3px rgba(229,72,77,.4)} }
 </style>
 </head>
 <body>
@@ -66,12 +71,15 @@
   <button class="mode" id="mode" type="button" title="Mode (tap Option / Alt to switch)" aria-label="Switch language">
     <span class="face bn">অ</span><span class="face en">A</span>
   </button>
+  <button class="micf" id="mic" type="button" title="Dictation (Ctrl+D)" aria-label="Dictation" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+  </button>
   <span id="live" role="status" style="position:absolute;left:-9999px"></span>
 </div>
 <footer>
   <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> dictate</span>
   <span class="sp" id="note"></span>
-  <button id="mic" title="Dictate in the current language (Ctrl+D)">● Dictate</button>
   <button id="copy">Copy</button>
   <button id="clear">Clear</button>
 </footer>
@@ -261,24 +269,28 @@ function startRec() {
     else if (e.error === 'language-not-supported') { flashNote(LANG() + ' not supported here'); stopMic(); }
   };
   r.onend = () => { if (r === rec && listening) startRec(); };   // Chrome stops after silence: carry on
-  try { r.start(); } catch (e) {}
+  try { r.start(); }                        // if Chrome is still closing the last one, try again shortly
+  catch (e) { setTimeout(() => { if (listening && rec === r) try { r.start(); } catch (_) { restartRec(); } }, 300); }
 }
 function restartRec() {                     // language switched mid-dictation: keep what was heard, listen anew
-  const old = rec; rec = null; if (old) old.abort();
-  dStart += dLen; dLen = 0; showInterim(); startRec();
+  const old = rec; rec = null;
+  dStart += dLen; dLen = 0; showInterim();
+  if (!old) return startRec();
+  const go = () => { if (listening && !rec) startRec(); };
+  old.onend = go; old.abort(); setTimeout(go, 400);  // start the new language once the old one has let go
 }
 
 async function startMic() {
   if (listening) return;
   await commitWord();                       // finish any Roman word first
-  listening = true; document.body.classList.add('mic'); micBtn.textContent = '■ Stop';
+  listening = true; document.body.classList.add('mic'); micBtn.setAttribute('aria-pressed', 'true');
   dStart = t.selectionStart; dLen = 0;
   live.textContent = 'Dictating in ' + (en ? 'English' : 'Bengali');
   startRec();
 }
 function stopMic() {
   if (!listening) return;
-  listening = false; document.body.classList.remove('mic'); micBtn.textContent = '● Dictate';
+  listening = false; document.body.classList.remove('mic'); micBtn.setAttribute('aria-pressed', 'false');
   const old = rec; rec = null; if (old) old.abort();
   if (dLen) {                               // keep what was heard, drop only the tint
     const end = dStart + dLen; dStart = end; dLen = 0;
