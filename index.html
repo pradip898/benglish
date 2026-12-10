@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="darkreader-lock">
 <title>Benglish</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='32' height='64' rx='0' fill='%230b8a63'/%3E%3Crect x='32' width='32' height='64' fill='%232f6fe0'/%3E%3Ctext x='16' y='44' font-size='30' font-weight='700' text-anchor='middle' fill='white' font-family='sans-serif'%3E%E0%A6%85%3C/text%3E%3Ctext x='48' y='44' font-size='30' font-weight='700' text-anchor='middle' fill='white' font-family='sans-serif'%3EA%3C/text%3E%3C/svg%3E">
 <style>
   :root{
     --bg:#fbfaf7; --text:#1d1d1f; --muted:#8a8a8e; --line:#e4e2dc;
@@ -20,7 +21,11 @@
   body{font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
   .editor{min-height:0}
 
-  .editor{position:relative;flex:1;width:100%;max-width:880px;margin:0 auto;padding:24px 20px 0}
+  /* Logo: a quiet wordmark in its own slim row, so it never sits on the writing */
+  .top{width:100%;max-width:880px;margin:0 auto;padding:14px 24px 0;height:54px;display:flex;align-items:center}
+  .logo{font:700 22px/1 "Noto Sans Bengali","Kohinoor Bangla",system-ui,sans-serif;letter-spacing:-.01em;text-decoration:none;user-select:none}
+  .logo .lb{color:var(--bn)} .logo .le{color:var(--en)}
+  .editor{position:relative;flex:1;width:100%;max-width:880px;margin:0 auto;padding:4px 20px 0}
   textarea{position:relative;z-index:1;display:block;width:100%;height:100%;resize:none;border:0;outline:none;
     background:transparent;color:var(--text);caret-color:var(--c);
     font:22px/1.8 "Noto Sans Bengali","Kohinoor Bangla",system-ui,sans-serif;padding:8px 56px 24px 4px}
@@ -35,11 +40,20 @@
   .hl mark{color:transparent;background:color-mix(in srgb,var(--c) 18%,transparent);border-radius:4px}
   /* Mic: sits under the dial, dim when off, red and pulsing while it listens */
   .micf{position:fixed;top:62px;right:18px;z-index:10;width:32px;height:32px;padding:0;border-radius:50%;
-    border:1.5px solid var(--line);background:var(--bg);color:var(--muted);opacity:.6;cursor:pointer;
+    border:1.5px solid var(--muted);background:var(--bg);color:var(--text);opacity:.75;cursor:pointer;
     display:grid;place-items:center;transition:opacity .2s,background .2s,color .2s,border-color .2s}
   .micf:hover{opacity:1}
   .micf svg{width:16px;height:16px}
-  body.mic .micf{opacity:1;color:#fff;background:#e5484d;border-color:#e5484d;animation:pulse 1.4s ease-in-out infinite}
+  body.mic:not(.mix) .micf{opacity:1;color:#fff;background:#e5484d;border-color:#e5484d;animation:pulse 1.4s ease-in-out infinite}
+  /* Mixed mic: square, marked অA; Bangla speech with English words kept in English; violet while it listens */
+  .mixf{position:fixed;top:104px;right:18px;z-index:10;width:32px;height:38px;padding:3px 0 0;border-radius:9px;
+    border:1.5px solid var(--muted);background:var(--bg);color:var(--text);opacity:.75;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:1px;transition:opacity .2s,background .2s,color .2s,border-color .2s}
+  .mixf:hover{opacity:1}
+  .mixf svg{width:14px;height:14px}
+  .mixf b{font:700 9px/1 "Noto Sans Bengali",system-ui,sans-serif}
+  body.mic.mix .mixf{opacity:1;color:#fff;background:#8b5cf6;border-color:#8b5cf6;animation:pulsev 1.4s ease-in-out infinite}
+  @keyframes pulsev{0%,100%{box-shadow:0 0 0 0 rgba(139,92,246,.5)}50%{box-shadow:0 0 0 7px rgba(139,92,246,0)}}
   @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.5)}50%{box-shadow:0 0 0 7px rgba(229,72,77,0)}}
   .mirror{position:absolute;top:0;left:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none}
 
@@ -59,10 +73,11 @@
   footer .sp{margin-left:auto}
   footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px}
   footer button:hover{color:var(--text)}
-  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .micf{animation:none;box-shadow:0 0 0 3px rgba(229,72,77,.4)} }
+  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .micf,body.mic .mixf{animation:none} }
 </style>
 </head>
 <body>
+<header class="top"><div class="logo" aria-label="Benglish"><span class="lb">বেং</span><span class="le">lish</span></div></header>
 <div class="editor" id="editor">
   <div class="hl" id="hl" aria-hidden="true"></div>
   <span class="tag" id="tag">অ</span>
@@ -74,6 +89,10 @@
   <button class="micf" id="mic" type="button" title="Dictation (Ctrl+D)" aria-label="Dictation" aria-pressed="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+  </button>
+  <button class="mixf" id="mixmic" hidden type="button" title="Mixed dictation: speak Bangla, English words stay English" aria-label="Mixed dictation" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><b>অA</b>
   </button>
   <span id="live" role="status" style="position:absolute;left:-9999px"></span>
 </div>
@@ -168,7 +187,7 @@ function toggle() {
   live.textContent = en ? 'English' : 'Bengali';
   tag.textContent = en ? 'A' : 'অ';
   place(); flare();
-  if (listening) restartRec();              // keep dictating, now in the other language
+  if (listening && !mixed) restartRec();    // keep dictating, now in the other language
 }
 
 // A "tap" is Option/Alt pressed and released with nothing else in between
@@ -210,7 +229,7 @@ modeBtn.onclick = toggle;
 
 let noteTimer;
 function flashNote(s) { note.textContent = s; clearTimeout(noteTimer); noteTimer = setTimeout(() => note.textContent = '', 1500); }
-for (const b of [document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic')])
+for (const b of [document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic'), document.getElementById('mixmic')])
   b.addEventListener('mousedown', e => e.preventDefault());
 document.getElementById('copy').onclick = async () => {
   await commitWord(); await navigator.clipboard.writeText(t.value); flashNote('Copied');
@@ -224,7 +243,20 @@ document.getElementById('clear').onclick = () => {
 // ---- dictation: Chrome's speech recognition, in the language of the current mode ----
 const hl = document.getElementById('hl'), micBtn = document.getElementById('mic');
 let rec = null, listening = false, dStart = 0, dLen = 0;
-const LANG = () => en ? 'en-IN' : 'bn-IN';
+const LANG = () => mixed || !en ? 'bn-IN' : 'en-IN';
+let mixed = false;                          // mixed mic: always listens in Bengali, then puts English words back in English
+const mixBtn = document.getElementById('mixmic');
+let enMap = null;                           // Bengali spelling of an English word -> the English word (words.json)
+const loadMap = () => enMap ? Promise.resolve() :
+  fetch('words.json').then(r => r.json()).then(m => { enMap = m; }).catch(() => { enMap = {}; flashNote('Word list did not load'); });
+function mixFix(text) {
+  if (!mixed || !enMap || !text) return text;
+  return text.split(/(\s+)/).map(tok => {
+    const m = /^([^\u0980-\u09FF]*)([\u0980-\u09FF]+)([^\u0980-\u09FF]*)$/.exec(tok);
+    const w = m && enMap[m[2].normalize('NFC')];
+    return w ? m[1] + w + m[3] : tok;
+  }).join('');
+}
 
 function showInterim() {                    // tint the words that may still change
   const cs = getComputedStyle(t);
@@ -261,7 +293,7 @@ function startRec() {
     let fin = '', int = '';
     for (let i = e.resultIndex; i < e.results.length; i++)
       (e.results[i].isFinal ? (s => fin += s) : (s => int += s))(e.results[i][0].transcript);
-    putText(fin.trim(), int.trim());
+    putText(mixFix(fin.trim()), mixFix(int.trim()));
   };
   r.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { flashNote('Microphone blocked: allow it in the address bar'); stopMic(); }
@@ -280,17 +312,21 @@ function restartRec() {                     // language switched mid-dictation: 
   old.onend = go; old.abort(); setTimeout(go, 400);  // start the new language once the old one has let go
 }
 
-async function startMic() {
-  if (listening) return;
+async function startMic(mix = false) {
+  if (listening) stopMic();                 // switching between the two mics
   await commitWord();                       // finish any Roman word first
-  listening = true; document.body.classList.add('mic'); micBtn.setAttribute('aria-pressed', 'true');
+  if (mix) await loadMap();
+  mixed = mix; listening = true;
+  document.body.classList.add('mic'); document.body.classList.toggle('mix', mix);
+  (mix ? mixBtn : micBtn).setAttribute('aria-pressed', 'true');
   dStart = t.selectionStart; dLen = 0;
-  live.textContent = 'Dictating in ' + (en ? 'English' : 'Bengali');
+  live.textContent = mix ? 'Mixed dictation on' : 'Dictating in ' + (en ? 'English' : 'Bengali');
   startRec();
 }
 function stopMic() {
   if (!listening) return;
-  listening = false; document.body.classList.remove('mic'); micBtn.setAttribute('aria-pressed', 'false');
+  listening = false; document.body.classList.remove('mic', 'mix');
+  micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false');
   const old = rec; rec = null; if (old) old.abort();
   if (dLen) {                               // keep what was heard, drop only the tint
     const end = dStart + dLen; dStart = end; dLen = 0;
@@ -298,8 +334,9 @@ function stopMic() {
   }
   showInterim(); save(); live.textContent = 'Dictation off';
 }
-const toggleMic = () => listening ? stopMic() : startMic();
+const toggleMic = () => listening && !mixed ? stopMic() : startMic(false);
 micBtn.onclick = toggleMic;
+mixBtn.onclick = () => listening && mixed ? stopMic() : startMic(true);
 </script>
 </body>
 </html>
