@@ -26,11 +26,6 @@
     font:22px/1.8 "Noto Sans Bengali","Kohinoor Bangla",system-ui,sans-serif;padding:8px 56px 24px 4px}
   textarea::placeholder{color:var(--muted)}
 
-  /* Line wash: the line you are on is faintly tinted in the mode colour, a bit stronger while typing */
-  .wash{position:absolute;z-index:0;border-radius:6px;pointer-events:none;
-    background:color-mix(in srgb,var(--c) 7%,transparent);transition:top .08s ease,background .3s}
-  body.k .wash{animation:wash .9s ease-out}
-  @keyframes wash{0%{background:color-mix(in srgb,var(--c) 18%,transparent)}100%{background:color-mix(in srgb,var(--c) 7%,transparent)}}
   /* Mode tag: a tiny অ / A rides beside the cursor while you type, fades when you pause */
   .tag{position:absolute;z-index:2;pointer-events:none;font:700 12px/1 system-ui,sans-serif;color:var(--c);opacity:0}
   body.k .tag{animation:tag 1.6s ease-out}
@@ -53,12 +48,11 @@
   footer .sp{margin-left:auto}
   footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px}
   footer button:hover{color:var(--text)}
-  @media (prefers-reduced-motion:reduce){ .mode,.face,.wash{transition:none} body.k .wash{animation:none} }
+  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} }
 </style>
 </head>
 <body>
 <div class="editor" id="editor">
-  <div class="wash" id="wash"></div>
   <span class="tag" id="tag">অ</span>
   <textarea id="t" autofocus spellcheck="false" aria-label="Writing area"
     placeholder="Start writing… amar kache onno option chilo na"></textarea>
@@ -121,7 +115,7 @@ async function commitWord(pos = t.selectionStart) {
 }
 
 // ---- cursor effects: find the cursor's pixel position with a hidden copy of the text ----
-const wash = document.getElementById('wash'), tag = document.getElementById('tag');
+const tag = document.getElementById('tag');
 const mirror = document.createElement('div'); mirror.className = 'mirror';
 document.getElementById('editor').appendChild(mirror);
 let placeQueued = false;
@@ -137,8 +131,6 @@ function place() {
     const line = Math.max(0, Math.floor((mk.offsetTop + mk.offsetHeight / 2 - padTop) / lh));
     const top = t.offsetTop + padTop + line * lh - t.scrollTop;
     const visible = top > t.offsetTop - lh / 2 && top < t.offsetTop + t.clientHeight - lh / 2;
-    Object.assign(wash.style, { top: top + 'px', height: lh + 'px', left: t.offsetLeft + 'px',
-      width: t.clientWidth + 'px', opacity: visible ? '' : '0' });
     Object.assign(tag.style, { left: t.offsetLeft + mk.offsetLeft + 6 + 'px', top: top + 3 + 'px',
       visibility: visible ? '' : 'hidden' });
   });
