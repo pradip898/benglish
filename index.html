@@ -208,6 +208,8 @@ function toggle() {
   tag.textContent = en ? 'A' : 'অ';
   place(); flare();
   if (listening && !(rec && rec.dual)) restartRec();   // keep dictating, now in the other language (mixed typing hears both already)
+  if (listening && !mixed && en && helperOK !== true)   // English speech typing: use Whisper on this Mac if it's there
+    pingHelper().then(ok => { if (ok && listening && en && !mixed && !(rec && rec.whisper)) restartRec(); });
 }
 
 // A "tap" is Option/Alt pressed and released with nothing else in between
@@ -373,6 +375,8 @@ function recError(err) {
 function startRec() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { flashNote('Dictation needs Chrome or Edge'); stopMic(); return; }
+  if (!mixed && en && helperOK) return startWhisper();
+  closePipe();                              // Whisper's microphone isn't needed for Chrome's listener
   if (mixed && dualOK && micTrack && micTrack.readyState === 'live') return startRound(SR);
   const r = rec = new SR();
   r.lang = LANG(); r.continuous = true; r.interimResults = true;
@@ -480,16 +484,142 @@ function startRound(SR) {
   for (const r of round.parts) try { r.start(micTrack); } catch (_) { dualOK = false; }
   if (!dualOK) { end(false); rec = null; startRec(); }
 }
+// ---- English speech typing with Whisper on this Mac (helper/whisper_helper.py), Chrome when it's not there ----
+// The page keeps the microphone open itself, so nothing is lost after a pause. It cuts your speech at pauses;
+// while you speak it re-reads the sentence about once a second (tinted words), and when you pause it reads it
+// one last time and keeps that.
+const HELPER = 'http://127.0.0.1:47821';
+let helperOK = null, wp = null, draining = null, noise = 0.004;
+const hfetch = (path, opt = {}) => fetch(HELPER + path, { ...opt, targetAddressSpace: 'loopback' });
+async function pingHelper() {
+  try {
+    const r = await Promise.race([hfetch('/health'), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]);
+    helperOK = r.ok;
+  } catch (_) { helperOK = false; }
+  return helperOK;
+}
+const TAP = `registerProcessor('tap', class extends AudioWorkletProcessor {
+  constructor() { super(); this.b = new Float32Array(480); this.n = 0; }
+  process(inp) { const c = inp[0] && inp[0][0]; if (c) for (let i = 0; i < c.length; i++) { this.b[this.n++] = c[i];
+    if (this.n === 480) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } });`;
+async function openPipe() {                 // microphone -> 30 ms pieces of 16 kHz audio
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
+  const node = new AudioWorkletNode(ctx, 'tap'), mute = ctx.createGain(); mute.gain.value = 0;
+  ctx.createMediaStreamSource(stream).connect(node); node.connect(mute).connect(ctx.destination);
+  node.port.onmessage = e => { const w = rec; if (w && w.whisper && !w.over) w.feed(e.data); };
+  return { stream, ctx };
+}
+function closePipe() {
+  if (!wp) return; const p = wp; wp = null;
+  Promise.resolve(p).then(x => { if (x) { x.stream.getTracks().forEach(k => k.stop()); x.ctx.close(); } }).catch(() => {});
+}
+function helperDown() {                     // helper stopped or blocked: carry on with Chrome
+  helperOK = false;
+  if (rec && rec.whisper) { flashNote('Whisper helper not reachable: using Chrome'); const w = rec; rec = null; w.abort(); closePipe(); if (listening) startRec(); }
+}
+function finishDrain() { if (draining) { const d = draining; draining = null; d.finish(); } }
+function startWhisper() {
+  finishDrain();
+  const FRAME = 480, w = rec = { whisper: true, over: false, onend: null, buf: [], pre: [], speaking: false,
+    voiced: 0, silent: 0, busy: false, lastSend: 0, sentLen: 0, q: [], gen: 0, utt: 0, done: null };
+  heard = true;
+  if (wp && wp.stream && wp.stream.getAudioTracks()[0].readyState !== 'live') closePipe();
+  if (!wp) {
+    const pr = wp = openPipe();
+    pr.then(p => { if (wp === pr) wp = p; else { p.stream.getTracks().forEach(k => k.stop()); p.ctx.close(); } },
+      () => { if (wp === pr) wp = null; flashNote('Microphone blocked: allow it in the address bar'); if (rec === w) stopMic(); });
+  }
+  const join = parts => { const a = new Int16Array(parts.length * FRAME); parts.forEach((f, i) => { for (let j = 0; j < FRAME; j++) a[i * FRAME + j] = Math.max(-1, Math.min(1, f[j])) * 32767; }); return a; };
+  const prompt = () => { const b = t.value.slice(Math.max(0, dStart - 300), dStart); return /[A-Za-z]/.test(b) ? b : ''; };
+  const endUtterance = () => {              // a pause: read the whole sentence once more and keep it
+    let parts = w.buf; let k = parts.length; while (k > 10 && w.trail-- > 7) k--;   // keep ~200 ms of the silence
+    w.q.push({ audio: join(parts.slice(0, k)), gen: w.gen, utt: w.utt });
+    w.buf = []; w.pre = []; w.speaking = false; w.utt++; w.sentLen = 0;
+  };
+  w.feed = f => {
+    lastEvent = Date.now();
+    let e = 0; for (let i = 0; i < f.length; i++) e += f[i] * f[i];
+    const rms = Math.sqrt(e / f.length);
+    noise = rms < noise ? noise * 0.9 + rms * 0.1 : noise * 0.999 + rms * 0.001;   // background level
+    const speech = rms > Math.max(0.006, noise * 3);
+    if (!w.speaking) {
+      w.pre.push(f); if (w.pre.length > 10) w.pre.shift();                         // 300 ms before you start
+      w.voiced = speech ? w.voiced + 1 : 0;
+      if (w.voiced >= 3) { w.speaking = true; w.buf = w.pre.slice(); w.pre = []; w.silent = 0; w.lastSend = Date.now(); }
+    } else {
+      w.buf.push(f);
+      w.silent = speech ? 0 : w.silent + 1; w.trail = w.silent;
+      if (w.silent >= 23 || w.buf.length >= 833) endUtterance();                  // 0.7 s pause, or 25 s
+    }
+    pump();
+  };
+  const pump = () => {
+    if (w.busy || w.over) return;
+    let job = w.q.shift();
+    if (!job && w.speaking && !w.draining && Date.now() - w.lastSend > 600 && w.buf.length >= 27 && w.buf.length !== w.sentLen)
+      { w.sentLen = w.buf.length; job = { audio: join(w.buf), gen: w.gen, utt: w.utt, interim: true }; }
+    if (!job) { if (w.draining && !w.q.length) w.finish(); return; }
+    w.busy = true; w.cur = job; w.lastSend = Date.now();
+    const q = prompt() ? '?prompt=' + encodeURIComponent(prompt()) : '';
+    hfetch('/transcribe' + q, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: job.audio })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('helper ' + r.status)))
+      .then(({ text }) => {
+        w.busy = false; w.cur = null;
+        if (w.over) return;
+        text = (text || '').trim();
+        if (job.anchor) placeAt(job.anchor, text);
+        else if (job.gen !== w.gen) return pump();
+        else if (!job.interim) putText(text, '');
+        else if (job.utt === w.utt && w.speaking) putText('', text);
+        pump();
+      }, () => { w.busy = false; if (!w.over) helperDown(); });
+  };
+  w.abort = () => { w.over = true; setTimeout(() => w.onend && w.onend(), 0); };
+  // A sentence's last reading that arrives after you typed or clicked replaces its tinted words where they are
+  const placeAt = (a, text) => {
+    let at = a.at;
+    if (t.value.slice(at, at + a.text.length) !== a.text) {
+      const i = t.value.indexOf(a.text, Math.max(0, at - 300));
+      if (i < 0 || i > at + 300) return;
+      at = i;
+    }
+    const end = at + a.text.length;
+    t.setRangeText(text, at, end, 'preserve');
+    if (dStart >= end) dStart += text.length - a.text.length;
+    showInterim(); save();
+  };
+  // your typing or a click: keep the tinted words, finish the sentence you just ended, listen anew from the cursor
+  w.detach = () => {
+    const first = w.cur && !w.cur.interim ? w.cur : w.q[0];
+    w.q = [];
+    if (first && dLen) { first.anchor = { at: dStart, text: t.value.slice(dStart, dStart + dLen) }; if (first !== w.cur) w.q.push(first); }
+    commitInterim(); w.gen++; w.buf = []; w.pre = []; w.speaking = false; w.utt++;
+  };
+  // stopping or switching language: read what you just said before letting go (about a second)
+  w.drain = done => {
+    w.done = done; w.draining = true; draining = w;
+    if (w.speaking) endUtterance();
+    pump(); setTimeout(() => { if (!w.over) w.finish(); }, 6000);
+  };
+  w.finish = () => {
+    if (w.over) return; w.over = true; if (draining === w) draining = null;
+    commitInterim(); save();
+    if (w.done) w.done();
+  };
+}
 function commitInterim() {                  // keep the words still being guessed as they are
   if (pendInt && pendInt.ai && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
   pendInt = null; dStart += dLen; dLen = 0; showInterim();
 }
 // You typed, deleted or clicked while dictating: keep what was heard and carry on listening from the cursor
-function userEdit() { if (dLen) restartRec(); }
+function userEdit() { if (rec && rec.whisper) { if (dLen) rec.detach(); return; } if (dLen) restartRec(); }
 // Watchdog: if Chrome goes silent without telling us (no start, result or end for 20 s), start it again
 setInterval(() => { if (listening && Date.now() - lastEvent > 20000) { lastEvent = Date.now(); restartRec(); } }, 4000);
 function restartRec() {                     // language switched, or you edited: keep what was heard, listen anew
   const old = rec; rec = null;
+  if (old && old.whisper) return old.drain(() => { if (listening && !rec) startRec(); });
   commitInterim();
   if (!old) return startRec();
   const go = () => { if (listening && !rec) startRec(); };
@@ -499,7 +629,9 @@ function restartRec() {                     // language switched, or you edited:
 async function startMic(mix = false) {
   if (listening) stopMic();                 // switching between the two mics
   await commitWord();                       // finish any Roman word first
+  finishDrain();
   if (mix) { await loadMap(); await getMic(); }
+  else if (en && helperOK !== true) await pingHelper();   // English: Whisper on this Mac if it's running
   listening = true; heard = false; setKind(mix);
   dStart = t.selectionStart; dLen = 0; lastEvent = Date.now(); backoff = 0;
   startRec();
@@ -513,7 +645,7 @@ function setKind(mix) {                     // which mic is on: speech typing or
 // Shift+Option tap: swap between speech typing and mixed typing, keeping the mic on
 async function swapMic() {
   if (!listening) return startMic(true);
-  if (mixed) { setKind(false); flashNote('Speech typing'); restartRec(); dropMic(); return; }
+  if (mixed) { if (en && helperOK !== true) await pingHelper(); setKind(false); flashNote('Speech typing'); restartRec(); dropMic(); return; }
   await loadMap(); await getMic(); setKind(true); flashNote('Mixed typing');
   restartRec();                             // now hearing Bengali and English at once
 }
@@ -521,8 +653,13 @@ function stopMic() {
   if (!listening) return;
   listening = false; document.body.classList.remove('mic', 'mix');
   micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false');
-  const old = rec; rec = null; if (old) old.abort();
-  dropMic();
+  const old = rec; rec = null;
+  if (old && old.whisper) {                 // read the last words first, then let go of the microphone
+    old.drain(() => { closePipe(); const end = dStart; if (end && !/\s/.test(t.value[end] || ' ') && !/\s/.test(t.value[end - 1])) t.setRangeText(' ', end, end, 'end'); showInterim(); save(); });
+    live.textContent = 'Dictation off'; return;
+  }
+  if (old) old.abort();
+  dropMic(); closePipe();
   if (pendInt && pendInt.ai && dLen) queueFix(pendInt.raw, pendInt.shown, pendInt.start);
   pendInt = null;
   if (dLen) {                               // keep what was heard, drop only the tint
