@@ -485,11 +485,10 @@ function startRound(SR) {
   if (!dualOK) { end(false); rec = null; startRec(); }
 }
 // ---- English speech typing with Whisper on this Mac (helper/whisper_helper.py), Chrome when it's not there ----
-// The page keeps the microphone open itself, so nothing is lost after a pause. It cuts your speech at pauses;
-// while you speak it re-reads the sentence about once a second (tinted words), and when you pause it reads it
-// one last time and keeps that.
+// The page streams the microphone to the helper four times a second. The helper finds speech and pauses, and
+// answers with the words being said (tinted, may still change) and each finished, punctuated sentence.
 const HELPER = 'http://127.0.0.1:47821';
-let helperOK = null, wp = null, draining = null, noise = 0.004;
+let helperOK = null, wp = null, draining = null;
 const hfetch = (path, opt = {}) => fetch(HELPER + path, { ...opt, targetAddressSpace: 'loopback' });
 async function pingHelper() {
   try {
@@ -502,11 +501,11 @@ const TAP = `registerProcessor('tap', class extends AudioWorkletProcessor {
   constructor() { super(); this.b = new Float32Array(480); this.n = 0; }
   process(inp) { const c = inp[0] && inp[0][0]; if (c) for (let i = 0; i < c.length; i++) { this.b[this.n++] = c[i];
     if (this.n === 480) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } });`;
-addEventListener('pagehide', () => {         // leaving the site: let the helper quit now
+addEventListener('pagehide', () => {         // leaving the site: let the helper quit soon
   if (helperOK) hfetch('/quit', { method: 'POST', keepalive: true }).catch(() => {});
 });
 async function openPipe() {                 // microphone -> 30 ms pieces of 16 kHz audio
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
   const ctx = new AudioContext({ sampleRate: 16000 });
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
   const node = new AudioWorkletNode(ctx, 'tap'), mute = ctx.createGain(); mute.gain.value = 0;
@@ -520,13 +519,13 @@ function closePipe() {
 }
 function helperDown() {                     // helper stopped or blocked: carry on with Chrome
   helperOK = false;
-  if (rec && rec.whisper) { flashNote('Whisper helper not reachable: using Chrome'); const w = rec; rec = null; w.abort(); closePipe(); if (listening) startRec(); }
+  if (rec && rec.whisper) { flashNote('Whisper helper not reachable: using Chrome'); const w = rec; rec = null; w.stop(); commitInterim(); closePipe(); if (listening) startRec(); }
 }
 function finishDrain() { if (draining) { const d = draining; draining = null; d.finish(); } }
 function startWhisper() {
   finishDrain();
-  const FRAME = 480, w = rec = { whisper: true, over: false, onend: null, buf: [], pre: [], speaking: false,
-    voiced: 0, silent: 0, busy: false, lastSend: 0, sentLen: 0, q: [], gen: 0, utt: 0, done: null };
+  const w = rec = { whisper: true, over: false, onend: null, sid: Math.random().toString(36).slice(2) + Date.now(),
+    ack: 0, boot: null, frames: [], busy: false, fails: 0, tintU: 0, anchors: {}, cut: false, end: false, done: null, noted: false };
   heard = true;
   if (wp && wp.stream && wp.stream.getAudioTracks()[0].readyState !== 'live') closePipe();
   if (!wp) {
@@ -534,53 +533,8 @@ function startWhisper() {
     pr.then(p => { if (wp === pr) wp = p; else { p.stream.getTracks().forEach(k => k.stop()); p.ctx.close(); } },
       () => { if (wp === pr) wp = null; flashNote('Microphone blocked: allow it in the address bar'); if (rec === w) stopMic(); });
   }
-  const join = parts => { const a = new Int16Array(parts.length * FRAME); parts.forEach((f, i) => { for (let j = 0; j < FRAME; j++) a[i * FRAME + j] = Math.max(-1, Math.min(1, f[j])) * 32767; }); return a; };
-  const prompt = () => { const b = t.value.slice(Math.max(0, dStart - 300), dStart); return /[A-Za-z]/.test(b) ? b : ''; };
-  const endUtterance = () => {              // a pause: read the whole sentence once more and keep it
-    let parts = w.buf; let k = parts.length; while (k > 10 && w.trail-- > 7) k--;   // keep ~200 ms of the silence
-    w.q.push({ audio: join(parts.slice(0, k)), gen: w.gen, utt: w.utt });
-    w.buf = []; w.pre = []; w.speaking = false; w.utt++; w.sentLen = 0;
-  };
-  w.feed = f => {
-    lastEvent = Date.now();
-    let e = 0; for (let i = 0; i < f.length; i++) e += f[i] * f[i];
-    const rms = Math.sqrt(e / f.length);
-    noise = rms < noise ? noise * 0.9 + rms * 0.1 : noise * 0.999 + rms * 0.001;   // background level
-    const speech = rms > Math.max(0.006, noise * 3);
-    if (!w.speaking) {
-      w.pre.push(f); if (w.pre.length > 10) w.pre.shift();                         // 300 ms before you start
-      w.voiced = speech ? w.voiced + 1 : 0;
-      if (w.voiced >= 3) { w.speaking = true; w.buf = w.pre.slice(); w.pre = []; w.silent = 0; w.lastSend = Date.now(); }
-    } else {
-      w.buf.push(f);
-      w.silent = speech ? 0 : w.silent + 1; w.trail = w.silent;
-      if (w.silent >= 50 || w.buf.length >= 833) endUtterance();                  // 1.5 s pause (shorter breaks sentences), or 25 s
-    }
-    pump();
-  };
-  const pump = () => {
-    if (w.busy || w.over) return;
-    let job = w.q.shift();
-    if (!job && w.speaking && !w.draining && Date.now() - w.lastSend > 600 && w.buf.length >= 27 && w.buf.length !== w.sentLen)
-      { w.sentLen = w.buf.length; job = { audio: join(w.buf), gen: w.gen, utt: w.utt, interim: true }; }
-    if (!job) { if (w.draining && !w.q.length) w.finish(); return; }
-    w.busy = true; w.cur = job; w.lastSend = Date.now();
-    const q = prompt() ? '?prompt=' + encodeURIComponent(prompt()) : '';
-    hfetch('/transcribe' + q, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: job.audio })
-      .then(r => r.ok ? r.json() : Promise.reject(new Error('helper ' + r.status)))
-      .then(({ text }) => {
-        w.busy = false; w.cur = null;
-        if (w.over) return;
-        text = (text || '').trim();
-        if (job.anchor) placeAt(job.anchor, text);
-        else if (job.gen !== w.gen) return pump();
-        else if (!job.interim) putText(text, '');
-        else if (job.utt === w.utt && w.speaking) putText('', text);
-        pump();
-      }, () => { w.busy = false; if (!w.over) helperDown(); });
-  };
-  w.abort = () => { w.over = true; setTimeout(() => w.onend && w.onend(), 0); };
-  // A sentence's last reading that arrives after you typed or clicked replaces its tinted words where they are
+  w.feed = f => { lastEvent = Date.now(); w.frames.push(f); };
+  // a sentence's final reading that arrives after you typed or clicked replaces its tinted words where they are
   const placeAt = (a, text) => {
     let at = a.at;
     if (t.value.slice(at, at + a.text.length) !== a.text) {
@@ -589,25 +543,61 @@ function startWhisper() {
       at = i;
     }
     const end = at + a.text.length;
+    if (text) text = a.text.match(/^\s*/)[0] + text + a.text.match(/\s*$/)[0];   // keep the spaces around it
     t.setRangeText(text, at, end, 'preserve');
     if (dStart >= end) dStart += text.length - a.text.length;
     showInterim(); save();
   };
-  // your typing or a click: keep the tinted words, finish the sentence you just ended, listen anew from the cursor
-  w.detach = () => {
-    const first = w.cur && !w.cur.interim ? w.cur : w.q[0];
-    w.q = [];
-    if (first && dLen) { first.anchor = { at: dStart, text: t.value.slice(dStart, dStart + dLen) }; if (first !== w.cur) w.q.push(first); }
-    commitInterim(); w.gen++; w.buf = []; w.pre = []; w.speaking = false; w.utt++;
+  const apply = res => {
+    if (res.boot !== w.boot) { if (w.boot) w.ack = 0; w.boot = res.boot; }
+    if (!res.ready && !w.noted) { w.noted = true; flashNote('Whisper is starting: keep talking'); }
+    let fin = '', tintDone = false;
+    for (const f of res.finals) {
+      w.ack = Math.max(w.ack, f.id);
+      if (w.anchors[f.u]) { placeAt(w.anchors[f.u], f.text); delete w.anchors[f.u]; continue; }
+      if (f.u === w.tintU) tintDone = true;
+      if (f.text) fin += (fin ? ' ' : '') + f.text;
+    }
+    const it = res.interim && !w.anchors[res.interim.u] ? res.interim : null;
+    let tint;
+    if (it) tint = it.text;                                   // the words being said now
+    else if (w.tintU && !tintDone) return fin && putText(fin, t.value.slice(dStart, dStart + dLen));   // keep them until their final reading
+    else tint = '';
+    if (!fin && tint === t.value.slice(dStart, dStart + dLen)) return;   // nothing new
+    putText(fin, tint);
+    w.tintU = it ? it.u : 0;
   };
-  // stopping or switching language: read what you just said before letting go (about a second)
+  const send = () => {
+    if (w.over || w.busy) return;
+    const n = w.frames.length * 480, pcm = new Int16Array(n); let o = 0;
+    for (const f of w.frames) for (let i = 0; i < 480; i++) pcm[o++] = Math.max(-1, Math.min(1, f[i])) * 32767;
+    w.frames = [];
+    const q = `/feed?s=${w.sid}&ack=${w.ack}` + (w.cut ? '&cut=1' : '') + (w.end ? '&end=1' : '');
+    w.cut = false; w.busy = true;
+    hfetch(q, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: pcm })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('helper ' + r.status)))
+      .then(res => {
+        w.busy = false; w.fails = 0;
+        if (w.over) return;
+        apply(res);
+        if (w.end && !res.pending && !res.finals.length) w.finish();
+      }, () => { w.busy = false; if (!w.over && ++w.fails >= 3) helperDown(); });
+  };
+  w.timer = setInterval(send, 250);
+  w.stop = () => { w.over = true; clearInterval(w.timer); };
+  w.abort = () => { w.stop(); setTimeout(() => w.onend && w.onend(), 0); };
+  // your typing or a click: keep the tinted words where they are, the helper finishes that sentence now
+  w.detach = () => {
+    if (w.tintU && dLen) w.anchors[w.tintU] = { at: dStart, text: t.value.slice(dStart, dStart + dLen) };
+    commitInterim(); w.tintU = 0; w.cut = true;
+  };
+  // stopping or switching language: get the last sentence's final reading first (a second or so)
   w.drain = done => {
-    w.done = done; w.draining = true; draining = w;
-    if (w.speaking) endUtterance();
-    pump(); setTimeout(() => { if (!w.over) w.finish(); }, 6000);
+    w.done = done; w.end = true; draining = w;
+    send(); setTimeout(() => { if (!w.over) w.finish(); }, 8000);
   };
   w.finish = () => {
-    if (w.over) return; w.over = true; if (draining === w) draining = null;
+    if (w.over) return; w.stop(); if (draining === w) draining = null;
     commitInterim(); save();
     if (w.done) w.done();
   };
@@ -617,7 +607,7 @@ function commitInterim() {                  // keep the words still being guesse
   pendInt = null; dStart += dLen; dLen = 0; showInterim();
 }
 // You typed, deleted or clicked while dictating: keep what was heard and carry on listening from the cursor
-function userEdit() { if (rec && rec.whisper) { if (dLen) rec.detach(); return; } if (dLen) restartRec(); }
+function userEdit() { if (rec && rec.whisper) { rec.detach(); return; } if (dLen) restartRec(); }
 // Watchdog: if Chrome goes silent without telling us (no start, result or end for 20 s), start it again
 setInterval(() => { if (listening && Date.now() - lastEvent > 20000) { lastEvent = Date.now(); restartRec(); } }, 4000);
 function restartRec() {                     // language switched, or you edited: keep what was heard, listen anew
