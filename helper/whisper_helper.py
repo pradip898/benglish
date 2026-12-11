@@ -2,7 +2,7 @@
 
 Whisper large-v3-turbo (the copy Superwhisper already downloaded) on the Mac GPU with MLX.
 Nothing runs until the site needs it: macOS (launchd) holds port 47821 and starts this program on the first
-connection; it loads the model, answers, and quits after 10 minutes without use. See install.sh.
+connection; it loads the model, answers, and quits after 5 minutes without use or when you leave the site. See install.sh.
 
   GET  /health                 -> {"ok": true, "ready": bool}   (also starts loading the model)
   POST /transcribe?prompt=...  body: 16 kHz mono 16-bit PCM      -> {"text": "...", "ms": 123}
@@ -14,6 +14,7 @@ import glob
 import json
 import mmap
 import os
+import re
 import socket
 import struct
 import sys
@@ -24,7 +25,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 PORT = 47821
-IDLE_EXIT = 600                     # seconds without use before quitting (frees ~2 GB)
+IDLE_EXIT = 300                     # seconds without use before quitting (frees ~2 GB)
 GGML = os.path.expanduser("~/Library/Application Support/superwhisper/ggml-large-v3-turbo.bin")
 TOKENIZER = (glob.glob("/Volumes/pradip_SSD/tools_for_AI/tool_data/whisper_models/models--Systran--faster-whisper-small"
                        "/snapshots/*/tokenizer.json") or [None])[0]
@@ -160,11 +161,13 @@ def transcribe(pcm, prompt):
         raise RuntimeError(state.error or "model not loaded")
     with state.lock:
         res = state.model.generate(audio, language="en", temperature=0.0, condition_on_previous_text=False,
-                                   initial_prompt=prompt or None, verbose=None)
+                                   initial_prompt=re.sub(r"[^\x00-\x7f]+", "", prompt).strip() or None, verbose=None)
     keep = [s["text"].strip() for s in res.segments
             if s["text"].strip() and not (s.get("no_speech_prob", 0) > 0.6 and s.get("avg_logprob", 0) < -0.8)]
     text = " ".join(keep).strip()
-    return "" if text.lower() in GHOSTS else text
+    # over pauses Whisper likes to write Chinese-style marks ("\u3002"); this is English only
+    text = re.sub(r"\s+", " ", re.sub("[\u3001\u3002\uff0c\uff0e\uff01\uff1f\uff61]+", " ", text)).strip()
+    return "" if text.lower() in GHOSTS or not re.search(r"[A-Za-z0-9]", text) else text
 
 
 # ---- HTTP -----------------------------------------------------------------------------------------------
@@ -206,6 +209,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         state.last = time.time()
         u = urlparse(self.path)
+        if u.path == "/quit" and self.headers.get("Origin") in ORIGINS:   # the site was closed
+            state.last = time.time() - IDLE_EXIT + 20                    # a reload or another tab can still use it
+            return self.reply(200, {"ok": True})
         if u.path != "/transcribe":
             return self.reply(404, {"error": "not found"})
         pcm = self.rfile.read(int(self.headers.get("Content-Length") or 0))

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Lets the Benglish site start the Whisper helper by itself. Nothing runs until you use English speech typing:
-# macOS only holds port 47821, starts the helper on the first request, and the helper quits after 10 idle minutes.
+# macOS only holds port 47821, starts the helper on the first request, and the helper quits after 5 idle minutes or when you leave the site.
 #   ./install.sh            set up
 #   ./install.sh remove     undo
 set -e

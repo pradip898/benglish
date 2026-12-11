@@ -502,6 +502,9 @@ const TAP = `registerProcessor('tap', class extends AudioWorkletProcessor {
   constructor() { super(); this.b = new Float32Array(480); this.n = 0; }
   process(inp) { const c = inp[0] && inp[0][0]; if (c) for (let i = 0; i < c.length; i++) { this.b[this.n++] = c[i];
     if (this.n === 480) { this.port.postMessage(this.b.slice()); this.n = 0; } } return true; } });`;
+addEventListener('pagehide', () => {         // leaving the site: let the helper quit now
+  if (helperOK) hfetch('/quit', { method: 'POST', keepalive: true }).catch(() => {});
+});
 async function openPipe() {                 // microphone -> 30 ms pieces of 16 kHz audio
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   const ctx = new AudioContext({ sampleRate: 16000 });
