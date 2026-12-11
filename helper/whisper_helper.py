@@ -159,9 +159,10 @@ def transcribe(pcm, prompt):
         time.sleep(0.05)
     if not state.model:
         raise RuntimeError(state.error or "model not loaded")
+    # no initial_prompt: given earlier text, Whisper repeats it over and over on noise or breathing
     with state.lock:
         res = state.model.generate(audio, language="en", temperature=0.0, condition_on_previous_text=False,
-                                   initial_prompt=re.sub(r"[^\x00-\x7f]+", "", prompt).strip() or None, verbose=None)
+                                   initial_prompt=None, verbose=None)
     keep = [s["text"].strip() for s in res.segments
             if s["text"].strip() and not (s.get("no_speech_prob", 0) > 0.6 and s.get("avg_logprob", 0) < -0.8)]
     text = " ".join(keep).strip()
