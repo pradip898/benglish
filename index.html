@@ -554,7 +554,7 @@ function startWhisper() {
     } else {
       w.buf.push(f);
       w.silent = speech ? 0 : w.silent + 1; w.trail = w.silent;
-      if (w.silent >= 23 || w.buf.length >= 833) endUtterance();                  // 0.7 s pause, or 25 s
+      if (w.silent >= 50 || w.buf.length >= 833) endUtterance();                  // 1.5 s pause (shorter breaks sentences), or 25 s
     }
     pump();
   };
