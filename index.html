@@ -49,6 +49,17 @@
   .mixf svg{width:14px;height:14px}
   .mixf b{font:700 9px/1 "Noto Sans Bengali",system-ui,sans-serif}
   body.mic.mix .mixf{opacity:1;color:#fff;background:#8b5cf6;border-color:#8b5cf6;animation:pulsev 1.4s ease-in-out infinite}
+  /* Mode B: one mic per language. অ is the Bengali mic, A the English one; the keyboard language is separate */
+  .micb{--m:var(--bn);position:fixed;right:18px;z-index:10;width:32px;height:38px;padding:3px 0 0;border-radius:9px;
+    border:1.5px solid var(--m);background:var(--bg);color:var(--m);opacity:.8;cursor:pointer;
+    display:none;flex-direction:column;align-items:center;gap:1px;transition:opacity .2s,background .2s,color .2s}
+  #micbn{top:62px} #micen{top:108px;--m:var(--en)}
+  .micb:hover{opacity:1}
+  .micb svg{width:14px;height:14px}
+  .micb b{font:700 11px/1 "Noto Sans Bengali",system-ui,sans-serif}
+  body.modeb .micb{display:flex} body.modeb :is(.micf,.mixf,#ai,.ha),body:not(.modeb) .hb{display:none}
+  .micb[aria-pressed=true]{opacity:1;background:var(--m);color:var(--bg);animation:pulseb 1.4s ease-in-out infinite}
+  @keyframes pulseb{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--m) 50%,transparent)}50%{box-shadow:0 0 0 7px transparent}}
   @keyframes pulsev{0%,100%{box-shadow:0 0 0 0 rgba(139,92,246,.5)}50%{box-shadow:0 0 0 7px rgba(139,92,246,0)}}
   @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(229,72,77,.5)}50%{box-shadow:0 0 0 7px rgba(229,72,77,0)}}
   .mirror{position:absolute;top:0;left:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none}
@@ -67,9 +78,9 @@
     border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
   footer kbd{font:12px system-ui,sans-serif;padding:0 5px;border:1px solid var(--line);border-radius:4px}
   footer .sp{margin-left:auto}
-  footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px}
+  footer button{border:0;background:none;color:var(--muted);font:13px system-ui,sans-serif;cursor:pointer;padding:2px 4px;white-space:nowrap}
   footer button:hover{color:var(--text)}
-  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .micf,body.mic .mixf{animation:none} }
+  @media (prefers-reduced-motion:reduce){ .mode,.face{transition:none} body.mic .micf,body.mic .mixf,.micb[aria-pressed=true]{animation:none} }
 </style>
 </head>
 <body>
@@ -89,11 +100,21 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
       <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><b>অA</b>
   </button>
+  <button class="micb" id="micbn" type="button" title="Bengali mic" aria-label="Bengali mic" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><b>অ</b>
+  </button>
+  <button class="micb" id="micen" type="button" title="English mic" aria-label="English mic" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><b>A</b>
+  </button>
   <span id="live" role="status" style="position:absolute;left:-9999px"></span>
 </div>
 <footer>
-  <span>Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> speech typing · <kbd>Shift</kbd>+<kbd>Option</kbd> mixed typing</span>
+  <span class="ha">Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch অ ⇄ A · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> speech typing · <kbd>Shift</kbd>+<kbd>Option</kbd> mixed typing</span>
+  <span class="hb">Tap <kbd>Option</kbd>/<kbd>Alt</kbd> to switch typing অ ⇄ A (mic stays) · <kbd>Esc</kbd> keeps one word English · <kbd>Ctrl</kbd>+<kbd>D</kbd> mic on/off · <kbd>Shift</kbd>+<kbd>Option</kbd> other mic</span>
   <span class="sp" id="note"></span>
+  <button id="modeab" title="Mode A: one mic that follows the typing language, plus mixed typing. Mode B: separate Bengali and English mics.">Mode B</button>
   <button id="ai" title="Mixed typing: let Gemini (free, your own key) fix English words">AI fix: off</button>
   <button id="copy">Copy</button>
   <button id="clear">Clear</button>
@@ -171,6 +192,7 @@ function quickBn(word) {
   }
   return out;
 }
+let unconverted = false;       // Roman letters came from a phone keyboard, which can't be converted key by key
 let comp = null;               // the word being typed: { roman, shown, start }
 function render(item, text) {  // put a new spelling of the word in place; everything after it moves along
   const end = item.start + item.shown.length, delta = text.length - item.shown.length;
@@ -216,7 +238,8 @@ async function commitWord(pos = t.selectionStart) {
   keep = false;
   let item = c;
   if (!item) {                              // Roman letters that were not converted live (phone keyboards, for example)
-    if (!m || skip) return;
+    const todo = unconverted; unconverted = false;
+    if (!m || skip || !todo) return;       // English you dictated or pasted stays English
     item = { roman: m[0], shown: m[0], start: pos - m[0].length };
     pending.push(item);                     // later words may resolve first; keep offsets in sync
   }
@@ -226,6 +249,8 @@ async function commitWord(pos = t.selectionStart) {
 }
 
 // In Bengali the full stop is a dari (।). A dot stays a dot inside numbers (3.5), list numbers (1.) and "..."
+const bnSentence = pos => !en || (modeB && listening && micLang === 'bn' &&   // speaking Bengali, typing English words into it
+  /[\u0985-\u09e3]/.test(t.value.slice(0, pos).split(/[।.?!\n](?!\d)/).pop()));
 function dari(pos) {           // pos: just after the dot
   const before = t.value.slice(0, pos - 1);
   if (before.endsWith('।')) t.setRangeText('..', pos - 2, pos, 'preserve');
@@ -276,6 +301,7 @@ function toggle() {
   live.textContent = en ? 'English' : 'Bengali';
   tag.textContent = en ? 'A' : 'অ';
   place(); flare();
+  if (modeB) return;                        // the mic keeps its own language
   if (listening && !(rec && rec.dual)) restartRec();   // keep dictating, now in the other language (mixed typing hears both already)
   if (listening && !mixed && en && helperOK !== true)   // English speech typing: use Whisper on this Mac if it's there
     pingHelper().then(ok => { if (ok && listening && en && !mixed && !(rec && rec.whisper)) restartRec(); });
@@ -294,7 +320,7 @@ addEventListener('keydown', e => {
   if (!e.metaKey && !e.ctrlKey && e.key !== 'Tab') focusText();
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') { e.preventDefault(); if (!e.repeat) toggleMic(); return; }
   if (listening && !e.metaKey && !e.ctrlKey && (e.key.length === 1 ||
-      ['Enter','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))) userEdit();
+      ['Enter','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))) userEdit(e);
   if (e.key === 'Alt') { if (!e.repeat) { altTap = !e.ctrlKey && !e.metaKey; altShift = e.shiftKey; } return; }
   if (e.key === 'Shift' && e.altKey && altTap) { altShift = true; return; }
   altTap = false;
@@ -320,9 +346,10 @@ addEventListener('blur', () => altTap = false);
 t.addEventListener('input', e => {
   const brk = e.inputType === 'insertLineBreak';
   if (!en && !keep && !e.isComposing && e.inputType === 'insertText' && /^[A-Za-z]$/.test(e.data || '')) typeLetter(e.data);
+  else if (!en && e.inputType === 'insertCompositionText') unconverted = true;
   else if ((e.inputType === 'insertText' && /^[ .,!?;:)"]$/.test(e.data || '')) || brk) {
-    if (!en && e.data === '.') dari(t.selectionStart);
-    if (!en && (e.data === ' ' || brk)) dariAfterNumber(t.selectionStart - 1);
+    if (e.data === '.' && bnSentence(t.selectionStart - 1)) dari(t.selectionStart);
+    if ((e.data === ' ' || brk) && bnSentence(t.selectionStart - 2)) dariAfterNumber(t.selectionStart - 1);
     commitWord(t.selectionStart - 1);
   }
   else if (keep && e.inputType.startsWith('delete') && !endsInLatin()) keep = false;
@@ -335,7 +362,7 @@ modeBtn.onclick = toggle;
 
 let noteTimer;
 function flashNote(s) { note.textContent = s; clearTimeout(noteTimer); noteTimer = setTimeout(() => note.textContent = '', 1500); }
-for (const b of [document.getElementById('ai'), document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic'), document.getElementById('mixmic')])
+for (const b of [document.getElementById('ai'), document.getElementById('copy'), document.getElementById('clear'), document.getElementById('mic'), document.getElementById('mixmic'), ...document.querySelectorAll('.micb, #modeab')])
   b.addEventListener('mousedown', e => e.preventDefault());
 document.getElementById('copy').onclick = async () => {
   await commitWord(); await navigator.clipboard.writeText(t.value); flashNote('Copied');
@@ -350,7 +377,10 @@ document.getElementById('clear').onclick = () => {
 // ---- dictation: Chrome's speech recognition, in the language of the current mode ----
 const hl = document.getElementById('hl'), micBtn = document.getElementById('mic');
 let rec = null, listening = false, dStart = 0, dLen = 0, lastEvent = 0, backoff = 0, pendInt = null, intStart = 0;
-const LANG = () => en ? 'en-IN' : 'bn-IN';   // mixed typing in A mode listens in English, for English sentences
+// Mode A: the mic follows the typing language. Mode B (the default): each mic has its own language, whatever you type in.
+let modeB = localStorage.getItem('benglish-mode') !== 'A', micLang = 'bn';
+const micEn = () => modeB ? micLang === 'en' : en;
+const LANG = () => micEn() ? 'en-IN' : 'bn-IN';   // mixed typing in A mode listens in English, for English sentences
 let mixed = false;                          // mixed typing: listens in Bengali, then puts English words back in English
 const mixBtn = document.getElementById('mixmic');
 // The word-by-word English/Bengali decider lives in mix.js; its word data (words.json) loads on first use
@@ -375,8 +405,23 @@ function showInterim() {                    // tint the words that may still cha
 }
 t.addEventListener('scroll', () => hl.scrollTop = t.scrollTop);
 
+let lastLetter = 0, spoke = false;          // when you last typed a letter; whether dStart marks dictated text
+const shiftWords = (from, delta) => { for (const o of pending) if (o.start >= from) o.start += delta; };
+function cutRec() {                         // you type on: let Chrome finish what it heard so far, then listen anew
+  const r = rec;
+  if (!r || r.whisper || r.dual || r.cut) return;
+  r.cut = true;
+  try { r.stop(); } catch (_) {}
+  setTimeout(() => { if (rec === r && listening) restartRec(); }, 2500);
+}
 function putText(finalText, interim) {      // replace the provisional words with the latest guess
-  if (!dLen) dStart = t.selectionStart;     // nothing pending: write where the cursor is now
+  if (!dLen) {                              // nothing pending: write where the cursor is now...
+    dStart = t.selectionStart;
+    if (modeB && Date.now() - lastLetter < 500)   // ...but never inside a word you are typing: you said this before it
+      dStart -= /\S*$/.exec(t.value.slice(0, dStart))[0].length;
+  }
+  const oldEnd = dStart + dLen, cur = t.selectionStart, curEnd = t.selectionEnd;
+  const follow = !modeB || cur === oldEnd;  // false: you have typed on after the words still being recognised
   const before = t.value.slice(0, dStart);
   const gap = s => s && before && !/\s$/.test(before) ? ' ' : '';
   let fin = finalText ? gap(finalText) + finalText : '';
@@ -387,10 +432,14 @@ function putText(finalText, interim) {      // replace the provisional words wit
   const pad = after && !/\s/.test(after) && (fin || int) ? ' ' : '';
   if (pad && int) int += pad;
   if (pad && !int) fin += pad;
-  t.setRangeText(fin + int, dStart, dStart + dLen, 'end');
+  t.setRangeText(fin + int, dStart, oldEnd, 'end');
+  const delta = fin.length + int.length - dLen;
+  shiftWords(oldEnd, delta);
+  if (fin || int) spoke = true;
   dStart += fin.length; dLen = int.length;
   intStart = dStart + int.length - (pad && int ? 1 : 0) - interim.length;
-  t.setSelectionRange(dStart + dLen, dStart + dLen);
+  if (follow) t.setSelectionRange(dStart + dLen, dStart + dLen);
+  else { t.setSelectionRange(cur >= oldEnd ? cur + delta : cur, curEnd >= oldEnd ? curEnd + delta : curEnd); if (dLen) cutRec(); }
   showInterim(); save(); place();
   return finStart;
 }
@@ -458,7 +507,7 @@ function recError(err) {
 function startRec() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { flashNote('Dictation needs Chrome or Edge'); stopMic(); return; }
-  if (!mixed && en && helperOK) return startWhisper();
+  if (!mixed && micEn() && helperOK) return startWhisper();
   closePipe();                              // Whisper's microphone isn't needed for Chrome's listener
   if (mixed && dualOK && micTrack && micTrack.readyState === 'live') return startRound(SR);
   const r = rec = new SR();
@@ -479,6 +528,7 @@ function startRec() {
   r.onerror = e => { if (r === rec) recError(e.error); };
   r.onend = () => {                         // Chrome stops after silence or a hiccup: carry on
     lastEvent = Date.now();
+    if (r === rec && r.cut && dLen) commitInterim();
     if (r === rec && listening) backoff ? setTimeout(() => { if (r === rec && listening) startRec(); }, backoff) : startRec();
   };
   try { r.start(); }                        // if Chrome is still closing the last one, try again shortly
@@ -629,6 +679,7 @@ function startWhisper() {
     if (text) text = a.text.match(/^\s*/)[0] + text + a.text.match(/\s*$/)[0];   // keep the spaces around it
     t.setRangeText(text, at, end, 'preserve');
     if (dStart >= end) dStart += text.length - a.text.length;
+    shiftWords(end, text.length - a.text.length);
     showInterim(); save();
   };
   const apply = res => {
@@ -690,7 +741,17 @@ function commitInterim() {                  // keep the words still being guesse
   pendInt = null; dStart += dLen; dLen = 0; showInterim();
 }
 // You typed, deleted or clicked while dictating: keep what was heard and carry on listening from the cursor
-function userEdit() { if (rec && rec.whisper) { rec.detach(); return; } if (dLen) restartRec(); }
+function userEdit(e) {
+  const pos = t.selectionStart, end = dStart + dLen;
+  const types = modeB && e && (e.key.length === 1 || e.key === 'Enter') && pos === t.selectionEnd;
+  const letter = types && /[\p{L}\p{N}]/u.test(e.key);
+  const space = letter && spoke && pos === end && /\S$/.test(t.value.slice(0, pos));   // a word typed right after spoken ones
+  if (!types) spoke = false;
+  if (rec && rec.whisper) rec.detach();
+  else if (dLen) types && pos >= end || modeB && e && e.key === 'Backspace' && pos > end + 1 ? cutRec() : restartRec();
+  if (space) { t.setRangeText(' ', pos, pos, 'end'); keep = false; }
+  if (letter) lastLetter = Date.now(); else if (e) lastLetter = 0;
+}
 // Watchdog: if Chrome goes silent without telling us (no start, result or end for 20 s), start it again
 setInterval(() => { if (listening && Date.now() - lastEvent > 20000) { lastEvent = Date.now(); restartRec(); } }, 4000);
 function restartRec() {                     // language switched, or you edited: keep what was heard, listen anew
@@ -707,19 +768,51 @@ async function startMic(mix = false) {
   await commitWord();                       // finish any Roman word first
   finishDrain();
   if (mix) { await loadMap(); await getMic(); }
+  else if (modeB) tryWhisper();             // Mode B never waits: Chrome listens until Whisper answers
   else if (en && helperOK !== true) await pingHelper();   // English: Whisper on this Mac if it's running
-  listening = true; heard = false; setKind(mix);
+  listening = true; heard = false; spoke = false; setKind(mix);
   dStart = t.selectionStart; dLen = 0; lastEvent = Date.now(); backoff = 0;
   startRec();
 }
+function tryWhisper() {                     // English mic: move to Whisper on this Mac once it answers and you pause
+  if (micLang !== 'en' || helperOK === true) return;
+  pingHelper().then(ok => {
+    const go = () => {
+      if (!ok || !listening || !modeB || micLang !== 'en' || (rec && rec.whisper)) return;
+      dLen ? setTimeout(go, 500) : restartRec();
+    };
+    go();
+  });
+}
+// Mode B mics: press to start, press again to stop, press the other one to change language
+function pressMic(lang) {
+  if (listening && micLang === lang) return stopMic();
+  micLang = lang;
+  if (lang === 'bn' && !en) toggle();       // speak Bengali, type the English words: the keyboard starts in English
+  if (!listening) return startMic(false);
+  setKind(false); tryWhisper(); restartRec();
+}
+function showMode() {
+  document.body.classList.toggle('modeb', modeB);
+  document.getElementById('modeab').textContent = 'Mode ' + (modeB ? 'B' : 'A');
+}
+document.getElementById('modeab').onclick = () => {
+  stopMic(); modeB = !modeB; localStorage.setItem('benglish-mode', modeB ? 'B' : 'A'); showMode(); t.focus();
+};
+showMode();
+const bMics = { bn: document.getElementById('micbn'), en: document.getElementById('micen') };
+for (const l in bMics) bMics[l].onclick = () => pressMic(l);
+const showMics = () => { for (const l in bMics) bMics[l].setAttribute('aria-pressed', String(modeB && listening && micLang === l)); };
 function setKind(mix) {                     // which mic is on: speech typing or mixed typing
   mixed = mix;
   document.body.classList.add('mic'); document.body.classList.toggle('mix', mix);
   micBtn.setAttribute('aria-pressed', String(!mix)); mixBtn.setAttribute('aria-pressed', String(mix));
-  live.textContent = mix ? 'Mixed typing' : 'Speech typing in ' + (en ? 'English' : 'Bengali');
+  live.textContent = mix ? 'Mixed typing' : 'Speech typing in ' + (micEn() ? 'English' : 'Bengali');
+  showMics();
 }
 // Shift+Option tap: swap between speech typing and mixed typing, keeping the mic on
 async function swapMic() {
+  if (modeB) return pressMic(listening ? (micLang === 'bn' ? 'en' : 'bn') : micLang);
   if (!listening) return startMic(true);
   if (mixed) { if (en && helperOK !== true) await pingHelper(); setKind(false); flashNote('Speech typing'); restartRec(); dropMic(); return; }
   await loadMap(); await getMic(); setKind(true); flashNote('Mixed typing');
@@ -728,7 +821,7 @@ async function swapMic() {
 function stopMic() {
   if (!listening) return;
   listening = false; document.body.classList.remove('mic', 'mix');
-  micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false');
+  micBtn.setAttribute('aria-pressed', 'false'); mixBtn.setAttribute('aria-pressed', 'false'); showMics();
   const old = rec; rec = null;
   if (old && old.whisper) {                 // read the last words first, then let go of the microphone
     old.drain(() => { closePipe(); const end = dStart; if (end && !/\s/.test(t.value[end] || ' ') && !/\s/.test(t.value[end - 1])) t.setRangeText(' ', end, end, 'end'); showInterim(); save(); });
@@ -744,7 +837,7 @@ function stopMic() {
   }
   showInterim(); save(); live.textContent = 'Dictation off';
 }
-const toggleMic = () => listening ? stopMic() : startMic(false);   // Ctrl+D: on / off
+const toggleMic = () => modeB ? pressMic(micLang) : listening ? stopMic() : startMic(false);   // Ctrl+D: on / off
 micBtn.onclick = () => listening && !mixed ? stopMic() : startMic(false);
 mixBtn.onclick = () => listening && mixed ? stopMic() : startMic(true);
 </script>
