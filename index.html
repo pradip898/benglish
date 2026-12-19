@@ -151,22 +151,91 @@ async function toBengali(w) {
   } catch (e) { return w; }
 }
 
+// ---- live Bengali: the word you are typing shows in Bengali letters from the first key ----
+// A quick spelling made here appears at once; Google's better spelling of the same word replaces it a moment later.
+const CONS = { kkh:'ক্ষ', chh:'ছ', kh:'খ', gh:'ঘ', ng:'ং', ch:'চ', jh:'ঝ', th:'থ', dh:'ধ', ph:'ফ', bh:'ভ', sh:'শ', k:'ক', g:'গ',
+  c:'চ', j:'জ', t:'ত', d:'দ', n:'ন', p:'প', f:'ফ', b:'ব', v:'ভ', m:'ম', z:'জ', r:'র', l:'ল', s:'স', h:'হ', y:'য়', q:'ক', x:'ক্স' };
+const VOW = { ee:['ঈ','ী'], oo:['উ','ু'], a:['আ','া'], i:['ই','ি'], u:['উ','ু'], e:['এ','ে'], o:['অ',''] };
+const JOIN = /^(st|sk|sp|nt|nd|mp|mb|kt|pt|ntr|str)$/;          // pairs normally written as one joined letter
+function quickBn(word) {
+  const w = word.toLowerCase(); let out = '', prev = '', i = 0;   // prev: last piece, '' at the start of the word
+  while (i < w.length) {
+    const c = [3, 2, 1].map(n => w.substr(i, n)).find(x => CONS[x] || VOW[x] || x === 'w');
+    if (VOW[c]) out += prev && CONS[prev] && prev !== 'ng' ? VOW[c][1] : prev === 'w' && c === 'a' ? 'য়া' : c === 'o' && prev ? 'ও' : VOW[c][0];
+    else if (c === 'w') out += 'ও';
+    else {
+      const join = CONS[prev] && prev !== 'ng' && (prev === c || JOIN.test(prev + c) || (c === 'r' && i === prev.length));
+      out += (join ? '্' : '') + (c === 'y' && !prev ? 'ই' : CONS[c]);
+    }
+    prev = c; i += c.length;
+  }
+  return out;
+}
+let comp = null;               // the word being typed: { roman, shown, start }
+function render(item, text) {  // put a new spelling of the word in place; everything after it moves along
+  const end = item.start + item.shown.length, delta = text.length - item.shown.length;
+  if (t.value.slice(item.start, end) !== item.shown) return false;      // it was edited meanwhile: leave it alone
+  if (text === item.shown) return true;
+  const cur = t.selectionStart, curEnd = t.selectionEnd, move = x => x >= end ? x + delta : Math.min(x, item.start + text.length);
+  t.setRangeText(text, item.start, end, 'preserve');
+  t.setSelectionRange(move(cur), move(curEnd));
+  item.shown = text;
+  for (const o of [...pending, ...segs]) if (o !== item && o.start >= end) o.start += delta;
+  if (dStart >= end) dStart += delta;
+  if (dLen) showInterim();
+  save(); place();
+  return true;
+}
+async function spell(item) {   // Google's spelling, unless more letters were typed or the word was taken back meanwhile
+  const asked = item.roman, bn = await toBengali(asked);
+  if (!item.dead && item.roman === asked && bn.toLowerCase() !== asked.toLowerCase()) render(item, bn);
+}
+function retype(item) {        // the letters changed: show the new word now, ask Google once you pause
+  clearTimeout(item.timer);
+  render(item, cache.get(item.roman.toLowerCase()) || quickBn(item.roman));
+  if (item.roman.length > 1) item.timer = setTimeout(() => spell(item), 200);
+}
+const compAt = pos => comp && comp.start + comp.shown.length === pos && t.value.slice(comp.start, pos) === comp.shown;
+function typeLetter(ch) {      // a Roman letter was just typed in Bengali mode
+  const pos = t.selectionStart;
+  if (compAt(pos - 1)) { comp.roman += ch; comp.shown += ch; }
+  else {
+    commitWord(pos - 1);
+    const run = /[A-Za-z]+$/.exec(t.value.slice(0, pos))[0];
+    comp = { roman: run, shown: run, start: pos - run.length };
+    pending.push(comp);
+  }
+  retype(comp);
+}
+function dropWord(item) { item.dead = true; clearTimeout(item.timer); const i = pending.indexOf(item); if (i >= 0) pending.splice(i, 1); }
+
 async function commitWord(pos = t.selectionStart) {
+  const c = comp; comp = null;
   const m = /[A-Za-z]+$/.exec(t.value.slice(0, pos));
   const skip = en || keep;
   keep = false;
-  if (!m || skip) return;
-  const item = { word: m[0], start: pos - m[0].length };
-  pending.push(item);                       // later words may resolve first; keep offsets in sync
-  const bn = await toBengali(item.word);
-  pending.splice(pending.indexOf(item), 1);
-  if (bn === item.word || t.value.slice(item.start, item.start + item.word.length) !== item.word) return;
-  const delta = bn.length - item.word.length, end = item.start + item.word.length;
-  const cur = t.selectionStart, curEnd = t.selectionEnd;
-  t.setRangeText(bn, item.start, end, 'preserve');
-  pending.forEach(p => { if (p.start >= end) p.start += delta; });
-  t.setSelectionRange(cur >= end ? cur + delta : cur, curEnd >= end ? curEnd + delta : curEnd);
-  save(); place();
+  let item = c;
+  if (!item) {                              // Roman letters that were not converted live (phone keyboards, for example)
+    if (!m || skip) return;
+    item = { roman: m[0], shown: m[0], start: pos - m[0].length };
+    pending.push(item);                     // later words may resolve first; keep offsets in sync
+  }
+  clearTimeout(item.timer);
+  await spell(item);
+  dropWord(item);
+}
+
+// In Bengali the full stop is a dari (।). A dot stays a dot inside numbers (3.5), list numbers (1.) and "..."
+function dari(pos) {           // pos: just after the dot
+  const before = t.value.slice(0, pos - 1);
+  if (before.endsWith('।')) t.setRangeText('..', pos - 2, pos, 'preserve');
+  else if (!/[.\d]$/.test(before)) t.setRangeText('।', pos - 1, pos, 'preserve');
+  t.setSelectionRange(pos, pos);
+}
+function dariAfterNumber(pos) { // pos: just after a dot that a space or new line now follows
+  const line = t.value.slice(0, pos).split('\n').pop();
+  if (!/\d\.$/.test(line) || /^\s*\d+\.$/.test(line)) return;
+  const cur = t.selectionStart; t.setRangeText('।', pos - 1, pos, 'preserve'); t.setSelectionRange(cur, cur);
 }
 
 // ---- cursor effects: find the cursor's pixel position with a hidden copy of the text ----
@@ -229,7 +298,15 @@ addEventListener('keydown', e => {
   if (e.key === 'Alt') { if (!e.repeat) { altTap = !e.ctrlKey && !e.metaKey; altShift = e.shiftKey; } return; }
   if (e.key === 'Shift' && e.altKey && altTap) { altShift = true; return; }
   altTap = false;
-  if (e.key === 'Escape' && !en) { e.preventDefault(); keep = true; }
+  if (e.key === 'Escape' && !en) {          // this word stays English: bring back the letters as typed
+    e.preventDefault(); keep = true;
+    if (comp) { const c = comp; comp = null; render(c, c.roman); dropWord(c); }
+  }
+  if (e.key === 'Backspace' && !e.metaKey && !e.ctrlKey && !e.altKey && t.selectionStart === t.selectionEnd && compAt(t.selectionStart)) {
+    e.preventDefault();                     // takes back the last letter you typed, not a piece of the Bengali one
+    comp.roman = comp.roman.slice(0, -1);
+    if (comp.roman) retype(comp); else { const c = comp; comp = null; render(c, ''); dropWord(c); }
+  }
 });
 addEventListener('keyup', e => {
   if (e.key !== 'Alt') return;
@@ -241,8 +318,13 @@ addEventListener('mousedown', e => { altTap = false; if (listening && e.target =
 addEventListener('blur', () => altTap = false);
 
 t.addEventListener('input', e => {
-  if ((e.inputType === 'insertText' && /^[ .,!?;:)"]$/.test(e.data || '')) || e.inputType === 'insertLineBreak')
+  const brk = e.inputType === 'insertLineBreak';
+  if (!en && !keep && !e.isComposing && e.inputType === 'insertText' && /^[A-Za-z]$/.test(e.data || '')) typeLetter(e.data);
+  else if ((e.inputType === 'insertText' && /^[ .,!?;:)"]$/.test(e.data || '')) || brk) {
+    if (!en && e.data === '.') dari(t.selectionStart);
+    if (!en && (e.data === ' ' || brk)) dariAfterNumber(t.selectionStart - 1);
     commitWord(t.selectionStart - 1);
+  }
   else if (keep && e.inputType.startsWith('delete') && !endsInLatin()) keep = false;
   save(); place();
 });
@@ -261,6 +343,7 @@ document.getElementById('copy').onclick = async () => {
 document.getElementById('clear').onclick = () => {
   if (t.value && !confirm('Clear all text?')) return;
   if (listening) { dLen = 0; pendInt = null; segs = []; restartRec(); }   // keep listening, start fresh
+  if (comp) { dropWord(comp); comp = null; }
   t.value = ''; keep = false; localStorage.removeItem(KEY); t.focus(); place();
 };
 
